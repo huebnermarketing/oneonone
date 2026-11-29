@@ -3,25 +3,18 @@
 import Link from 'next/link'
 import { useSearchParams } from 'next/navigation'
 import { Suspense } from 'react'
-
-const errorMessages: Record<string, string> = {
-  Configuration: 'Server auth is misconfigured. Ask your administrator to set GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, and NEXTAUTH_URL in .env.',
-  AccessDenied: 'Access denied. Please use your company email address to sign in.',
-  Verification: 'Sign-in link expired or was already used. Please try again.',
-  Default: 'There was an error signing you in. Please try again.',
-}
+import { authErrorMessage } from '@/lib/auth-errors'
 
 function AuthErrorContent() {
   const searchParams = useSearchParams()
-  const error = searchParams.get('error') || 'Default'
-  const message = errorMessages[error] || errorMessages.Default
+  const message = authErrorMessage(searchParams.get('error') || 'Default')?.text
 
   return (
     <div className="flex min-h-screen items-center justify-center bg-white dark:bg-charcoal px-4">
       <div className="w-full max-w-md space-y-8 text-center">
         <div>
           <h1 className="text-3xl font-semibold text-dark-gray dark:text-white mb-2">
-            Authentication Error
+            Couldn&apos;t sign you in
           </h1>
           <p className="text-medium-gray mb-6">
             {message}
