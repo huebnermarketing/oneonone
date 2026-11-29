@@ -4,6 +4,7 @@ import Link from 'next/link'
 import { useSearchParams } from 'next/navigation'
 import { Suspense } from 'react'
 import { authErrorMessage } from '@/lib/auth-errors'
+import { AppIcon } from '@/components/brand/logo'
 
 function AuthErrorContent() {
   const searchParams = useSearchParams()
@@ -13,6 +14,7 @@ function AuthErrorContent() {
     <div className="flex min-h-screen items-center justify-center bg-white dark:bg-charcoal px-4">
       <div className="w-full max-w-md space-y-8 text-center">
         <div>
+          <AppIcon size="lg" className="mb-6" />
           <h1 className="text-3xl font-semibold text-dark-gray dark:text-white mb-2">
             Couldn&apos;t sign you in
           </h1>

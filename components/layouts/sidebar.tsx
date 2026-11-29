@@ -28,6 +28,7 @@ import {
 import { useState } from 'react'
 import { UserRole } from '@prisma/client'
 import { useTheme } from './theme-provider'
+import { Logo } from '@/components/brand/logo'
 import { Avatar } from '@/components/ui/avatar'
 import { NotificationCenter, useNotifications } from '@/components/notifications/notification-center'
 
@@ -89,12 +90,6 @@ const isItemActive = (item: NavItem, pathname: string | null) =>
 
 const visibleTo = (items: NavItem[], role: UserRole | undefined) =>
   items.filter((item) => !item.roles || (!!role && item.roles.includes(role)))
-
-const LogoMark = ({ className }: { className: string }) => (
-  <svg className={className} fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
-    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z" />
-  </svg>
-)
 
 /** Server-known user, so name/avatar/role-gated nav render on first paint instead of after the client session fetch. */
 export interface SidebarUser {
@@ -279,12 +274,7 @@ export function Sidebar({ initialUser }: { initialUser?: SidebarUser }) {
       >
         {/* Mobile panel header */}
         <div className="flex items-center justify-between h-16 px-5 border-b border-off-white dark:border-dark-gray">
-          <div className="flex items-center gap-2">
-            <div className="w-8 h-8 bg-dark-gray dark:bg-white/10 rounded-lg flex items-center justify-center">
-              <LogoMark className="w-4 h-4 text-white" />
-            </div>
-            <span className="font-bold text-dark-gray dark:text-white">AMI One-on-One</span>
-          </div>
+          <Logo markClassName="w-8 h-8" textClassName="text-base" />
           <button
             type="button"
             onClick={closeMobile}
@@ -309,15 +299,9 @@ export function Sidebar({ initialUser }: { initialUser?: SidebarUser }) {
       <aside aria-label="Sidebar navigation" className="hidden lg:flex fixed inset-y-0 left-0 z-40 w-72 bg-white dark:bg-charcoal border-r border-off-white dark:border-dark-gray flex-col">
         {/* Logo */}
         <div className="h-20 flex items-center px-6 border-b border-off-white dark:border-dark-gray">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 bg-dark-gray dark:bg-white/10 rounded-xl flex items-center justify-center">
-              <LogoMark className="w-5 h-5 text-white dark:text-white" />
-            </div>
-            <div>
-              <h1 className="text-lg font-bold text-dark-gray dark:text-white">AMI</h1>
-              <p className="text-xs text-medium-gray -mt-0.5">One-on-One</p>
-            </div>
-          </div>
+          <Link href="/dashboard" aria-label="One-on-One home" className="rounded-lg focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-orange">
+            <Logo markClassName="w-10 h-10" textClassName="text-xl" />
+          </Link>
         </div>
 
         {/* Navigation */}

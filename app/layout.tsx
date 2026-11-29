@@ -8,7 +8,7 @@ export const metadata: Metadata = {
   appleWebApp: {
     capable: true,
     statusBarStyle: 'default',
-    title: 'AMI 1:1',
+    title: 'One-on-One',
   },
   formatDetection: {
     telephone: false,
