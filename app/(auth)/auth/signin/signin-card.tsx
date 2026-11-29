@@ -5,12 +5,13 @@ import { useSearchParams } from 'next/navigation'
 import { useState } from 'react'
 import { Users } from 'lucide-react'
 import { cn } from '@/lib/utils'
+import { authErrorMessage } from '@/lib/auth-errors'
 
 /** The login card: always light, on the dark animated backdrop (components/auth/signin-backdrop.tsx). */
 export function SignInCard({ riseClass }: { riseClass?: string }) {
   const searchParams = useSearchParams()
   const callbackUrl = searchParams.get('callbackUrl') || '/dashboard'
-  const error = searchParams.get('error')
+  const message = authErrorMessage(searchParams.get('error'))
   const [redirecting, setRedirecting] = useState(false)
 
   return (
@@ -29,31 +30,15 @@ export function SignInCard({ riseClass }: { riseClass?: string }) {
         <p className="mt-1.5 text-[15px] text-medium-gray">Sign in to continue</p>
       </div>
 
-      {error && (
-        <div role="alert" className="w-full rounded-xl bg-red-50 border border-red-200 px-4 py-3">
-          <p className="text-sm text-red-600">
-            {error === 'AccountInactive'
-              ? 'Your account has been deactivated. Please contact your administrator.'
-              : error === 'NotInKeka'
-              ? "We couldn't find you as an active employee in Keka. If you joined recently, ask HR to finish your Keka profile, then try again."
-              : error === 'KekaUnavailable'
-              ? "We couldn't reach Keka to set up your account. Please try again in a few minutes."
-              : error === 'NotRegistered'
-              ? "You haven't been added to One-on-One yet. Please ask your administrator to add you."
-              : error === 'AccessDenied'
-              ? 'Access denied. Please use your company email.'
-              : error === 'OAuthAccountNotLinked'
-              ? 'This email is already linked to another account.'
-              : error === 'OAuthCallback' || error === 'Callback'
-              ? 'Google sign-in could not complete. Ensure the server NEXTAUTH_URL matches this site and the Google Cloud Console redirect URI is exactly: [your-site]/api/auth/callback/google. Clear cookies and try again.'
-              : error === 'OAuthSignin'
-              ? 'Could not start Google sign-in. Check that GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET are set on the server.'
-              : error === 'Configuration'
-              ? 'Server auth is misconfigured. Administrator: set NEXTAUTH_URL, NEXTAUTH_SECRET, GOOGLE_CLIENT_ID, and GOOGLE_CLIENT_SECRET in .env on the server.'
-              : error === 'Verification'
-              ? 'Sign-in link expired or already used. Please try again.'
-              : `Sign-in failed (${error}). Please try again or contact your administrator.`}
-          </p>
+      {message && (
+        <div
+          role={message.tone === 'error' ? 'alert' : 'status'}
+          className={cn(
+            'w-full rounded-xl border px-4 py-3 text-sm',
+            message.tone === 'error' ? 'bg-red-50 border-red-200 text-red-700' : 'bg-off-white border-light-gray/40 text-dark-gray'
+          )}
+        >
+          {message.text}
         </div>
       )}
 
