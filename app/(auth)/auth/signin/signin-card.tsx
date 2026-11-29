@@ -3,7 +3,7 @@
 import { signIn } from 'next-auth/react'
 import { useSearchParams } from 'next/navigation'
 import { useState } from 'react'
-import { Users } from 'lucide-react'
+import { AppIcon } from '@/components/brand/logo'
 import { cn } from '@/lib/utils'
 import { authErrorMessage } from '@/lib/auth-errors'
 
@@ -22,9 +22,7 @@ export function SignInCard({ riseClass }: { riseClass?: string }) {
         riseClass
       )}
     >
-      <span aria-hidden="true" className="w-16 h-16 rounded-[18px] bg-dark-gray flex items-center justify-center">
-        <Users className="w-8 h-8 text-white" strokeWidth={1.8} />
-      </span>
+      <AppIcon size="lg" />
       <div>
         <h1 className="text-[28px] font-bold tracking-tight">One-on-One</h1>
         <p className="mt-1.5 text-[15px] text-medium-gray">Sign in to continue</p>
