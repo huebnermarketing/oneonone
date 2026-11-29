@@ -182,6 +182,11 @@ const baseUrl = () => {
   if (!url) console.warn('[email] NEXTAUTH_URL is not set; links in emails will be relative')
   return url || ''
 }
+/** Name in the email logo bar (matches the app logo, components/brand/logo.tsx) */
+const BRAND_NAME = 'One-on-One'
+/** App icon for the email header: public/email/logo-tile.png (72 px = 2x of 36), served without login.
+ *  Absolute URL because mail clients can't resolve relative paths; alt is empty — the name sits next to it. */
+const EMAIL_LOGO_URL = () => `${baseUrl().replace(/\/$/, '')}/email/logo-tile.png`
 // ---------------------------------------------------------------------------
 // Recipient timezone — every date in an email is rendered in the RECIPIENT's zone
 // ---------------------------------------------------------------------------
@@ -218,7 +223,8 @@ function esc(value: string | null | undefined): string {
     .replace(/'/g, '&#39;')
 }
 
-function emailLayout({
+/** Exported for tests */
+export function emailLayout({
   preheader,
   heading,
   body,
@@ -266,11 +272,11 @@ function emailLayout({
             <td style="padding:28px 32px 20px;border-bottom:1px solid #f0f0f2;">
               <table role="presentation" cellpadding="0" cellspacing="0">
                 <tr>
-                  <td style="width:36px;height:36px;background-color:#1D1D1F;border-radius:10px;text-align:center;vertical-align:middle;">
-                    <span style="color:#ffffff;font-size:16px;font-weight:700;font-family:-apple-system,BlinkMacSystemFont,'SF Pro Display',system-ui,sans-serif;line-height:36px;">A</span>
+                  <td style="width:36px;height:36px;vertical-align:middle;">
+                    <img src="${EMAIL_LOGO_URL()}" width="36" height="36" alt="" style="display:block;width:36px;height:36px;border:0;border-radius:8px;" />
                   </td>
                   <td style="padding-left:12px;font-family:-apple-system,BlinkMacSystemFont,'SF Pro Display',system-ui,sans-serif;">
-                    <span style="font-size:17px;font-weight:700;color:#1D1D1F;">${appName}</span>
+                    <span style="font-size:18px;font-weight:800;letter-spacing:-0.01em;color:#1D1D1F;">${BRAND_NAME}</span>
                   </td>
                 </tr>
               </table>
