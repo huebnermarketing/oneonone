@@ -4,36 +4,27 @@ import { ScheduleMeetingClient } from './schedule-meeting-client'
 import { getPolicies } from '@/lib/settings'
 import { prisma } from '@/lib/prisma'
 
-export default async function NewMeetingPage() {
+export default async function NewMeetingPage(props: { searchParams: Promise<{ type?: string | string[] }> }) {
   const user = await requirePageRole([UserRole.REPORTER, UserRole.SUPER_ADMIN])
-  const workHours = await prisma.user.findUnique({ where: { id: user.id }, select: { workDayStart: true, workDayEnd: true } })
-
-  // Get employees that can be scheduled
-  // For REPORTER: get their direct reports
-  // For SUPER_ADMIN: get all active users except themselves
-  const employees =
-    user.role === UserRole.SUPER_ADMIN
-      ? await prisma.user.findMany({
-          where: { isActive: true, id: { not: user.id } },
-          select: { id: true, name: true, email: true },
-          orderBy: { name: 'asc' },
-        })
-      : await prisma.user.findMany({
-          where: { isActive: true, reportsToId: user.id },
-          select: { id: true, name: true, email: true },
-          orderBy: { name: 'asc' },
-        })
+  const { type } = await props.searchParams
+  const [workHours, policies, people] = await Promise.all([
+    prisma.user.findUnique({ where: { id: user.id }, select: { workDayStart: true, workDayEnd: true } }),
+    getPolicies(),
+    // Reporter: their direct reports. Admin: every active user except themselves.
+    prisma.user.findMany({
+      where: user.role === UserRole.SUPER_ADMIN ? { isActive: true, id: { not: user.id } } : { isActive: true, reportsToId: user.id },
+      select: { id: true, name: true, email: true, department: { select: { name: true } } },
+      orderBy: { name: 'asc' },
+    }),
+  ])
 
   return (
-    <div className="space-y-8">
-      <div>
-        <h1 className="text-3xl font-bold text-dark-gray dark:text-white mb-2">
-          Schedule Meeting
-        </h1>
-        <p className="text-medium-gray">One-time or recurring one-on-one with your team</p>
-      </div>
-
-      <ScheduleMeetingClient employees={employees} currentUserId={user.id} workDayStart={workHours?.workDayStart} workDayEnd={workHours?.workDayEnd} workingDays={(await getPolicies()).workingDays} />
-    </div>
+    <ScheduleMeetingClient
+      employees={people.map((p) => ({ id: p.id, name: p.name, email: p.email, department: p.department?.name ?? null }))}
+      initialMode={(Array.isArray(type) ? type[0] : type) === 'recurring' ? 'recurring' : 'one-time'}
+      workDayStart={workHours?.workDayStart}
+      workDayEnd={workHours?.workDayEnd}
+      workingDays={policies.workingDays}
+    />
   )
 }
