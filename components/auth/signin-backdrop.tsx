@@ -9,7 +9,8 @@ import styles from './signin-backdrop.module.css'
  */
 
 const COLUMNS = 7
-const CARDS_PER_COLUMN = 6
+// One copy of a column must be taller than the (oversized, tilted) stage, or the loop shows empty track
+const CARDS_PER_COLUMN = 20
 /** How visible the calendar is (0..1). The login card is always the brightest thing on the page. */
 const STRENGTH = 0.3
 
@@ -67,7 +68,8 @@ export function SignInBackdrop({ names }: { names: string[] }) {
             <div
               className={cn(styles.column, 'flex flex-col gap-[18px]')}
               style={{
-                animationDuration: `${52 + ((c * 9) % 30)}s`,
+                // Same drift speed however long the column is (~52–81 s per 6 cards)
+                animationDuration: `${Math.round(((52 + ((c * 9) % 30)) * CARDS_PER_COLUMN) / 6)}s`,
                 animationDirection: c % 2 ? 'reverse' : 'normal',
                 animationDelay: `-${c * 7}s`,
               }}
@@ -106,6 +108,15 @@ export function SignInBackdrop({ names }: { names: string[] }) {
           </div>
         ))}
       </div>
+      {/* Diagonal fade (edge tilted ~30°, rising left to right): top-left stays visible, bottom-right sinks
+          into the background, so cards drift in and out of the shadow as the columns move */}
+      <div
+        className="absolute inset-0"
+        style={{
+          background:
+            'linear-gradient(150deg, rgba(20,20,22,0) 0%, rgba(20,20,22,0) 38%, rgba(20,20,22,0.55) 55%, rgba(20,20,22,0.9) 70%, #141416 82%)',
+        }}
+      />
       {/* Darker in the middle so the login card stands out */}
       <div
         className="absolute inset-0"
