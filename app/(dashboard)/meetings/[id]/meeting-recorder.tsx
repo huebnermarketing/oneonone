@@ -4,6 +4,7 @@ import { useState, useRef, useEffect, useCallback } from 'react'
 import { useRouter } from 'next/navigation'
 import {
   Mic,
+  MicOff,
   Square,
   Loader2,
   CheckCircle2,
@@ -25,6 +26,8 @@ import { Select } from '@/components/ui/select'
 import { plural } from '@/lib/ui'
 import { useRecordingHost } from '@/components/recording/recording-context'
 import { AudioPlayer } from '@/components/ui/audio-player'
+import { RecordingTimeline } from '@/components/recording/recording-timeline'
+import { createMicMeter, silentFor, type MicMeter } from '@/components/recording/mic-meter'
 
 // ---------------------------------------------------------------------------
 // Types & Constants
@@ -90,6 +93,8 @@ interface RecordedPart {
   size: number
   /** Object URL for the preview player (revoked on delete / discard / unmount) */
   url: string
+  /** Microphone level per second (0..1), drawn on the recording timeline */
+  levels: number[]
 }
 const CHUNK_UPLOAD_INTERVAL = 30_000 // Upload chunks every 30 seconds
 
@@ -118,7 +123,11 @@ export function MeetingRecorder({
   /** Finished parts, in recording order (Record → Stop → Add another part → … → Submit) */
   const [parts, setParts] = useState<RecordedPart[]>([])
   /** Last part whose final upload failed — must be retried or dropped before submitting */
-  const [unsavedPart, setUnsavedPart] = useState<{ blob: Blob; seconds: number } | null>(null)
+  const [unsavedPart, setUnsavedPart] = useState<{ blob: Blob; seconds: number; levels: number[] } | null>(null)
+  /** Live microphone level (waveform) for the part being recorded; one peak per second in liveLevels */
+  const [meter, setMeter] = useState<MicMeter | null>(null)
+  const meterRef = useRef<MicMeter | null>(null)
+  const [liveLevels, setLiveLevels] = useState<number[]>([])
   const [selectedLanguage, setSelectedLanguage] = useState('auto')
   // '' = system default microphone (never remembered between visits)
   const [selectedMic, setSelectedMic] = useState('')
@@ -237,8 +246,16 @@ export function MeetingRecorder({
       if (pollingRef.current) clearInterval(pollingRef.current)
       if (chunkUploadIntervalRef.current) clearInterval(chunkUploadIntervalRef.current)
       if (streamRef.current) streamRef.current.getTracks().forEach((t) => t.stop())
+      meterRef.current?.stop()
     }
   }, [])
+
+  /** One second of recording: advance the clock and keep that second's loudest moment for the timeline */
+  const tick = () => {
+    setRecordingTime((t) => t + 1)
+    const peak = meterRef.current?.takePeak() ?? 0
+    setLiveLevels((l) => [...l, peak])
+  }
 
   // Watch for permission changes when mic is blocked (event + polling fallback)
   useEffect(() => {
@@ -413,9 +430,15 @@ export function MeetingRecorder({
       mediaRecorderRef.current = recorder
       recorder.start(5000) // fire ondataavailable every 5 seconds
 
+      // Live mic level for the timeline (display only; the recording itself is untouched)
+      meterRef.current?.stop()
+      meterRef.current = createMicMeter(stream)
+      setMeter(meterRef.current)
+      setLiveLevels([])
+
       setIsRecording(true)
       setRecordingTime(0)
-      timerRef.current = setInterval(() => setRecordingTime((t) => t + 1), 1000)
+      timerRef.current = setInterval(tick, 1000)
 
       // 4. Start periodic chunk upload (every 30 s)
       chunkUploadIntervalRef.current = setInterval(() => {
@@ -432,7 +455,8 @@ export function MeetingRecorder({
     if (!mediaRecorderRef.current || !isRecording) return
     if (isPaused) {
       mediaRecorderRef.current.resume()
-      timerRef.current = setInterval(() => setRecordingTime((t) => t + 1), 1000)
+      meterRef.current?.takePeak() // ignore what was heard while paused
+      timerRef.current = setInterval(tick, 1000)
     } else {
       mediaRecorderRef.current.pause()
       if (timerRef.current) clearInterval(timerRef.current)
@@ -441,14 +465,14 @@ export function MeetingRecorder({
   }
 
   /** Upload the part's last chunks (with retries) and add it to the list; keeps it as "unsaved" if that fails. */
-  const savePart = async (blob: Blob, seconds: number) => {
+  const savePart = async (blob: Blob, seconds: number, levels: number[]) => {
     let ok = false
     for (let attempt = 0; attempt < 3 && !ok; attempt++) {
       if (attempt > 0) await new Promise((r) => setTimeout(r, 1000 * attempt))
       ok = await uploadPendingChunks()
     }
     if (!ok) {
-      setUnsavedPart({ blob, seconds })
+      setUnsavedPart({ blob, seconds, levels })
       return
     }
     setUnsavedPart(null)
@@ -458,7 +482,7 @@ export function MeetingRecorder({
       toastError('Nothing was recorded in that part.')
       return
     }
-    setParts((prev) => [...prev, { id: ++partIdRef.current, start, end, seconds, size: blob.size, url: URL.createObjectURL(blob) }])
+    setParts((prev) => [...prev, { id: ++partIdRef.current, start, end, seconds, size: blob.size, url: URL.createObjectURL(blob), levels: levels.slice(0, seconds) }])
     // the next part starts after this one, even if this part is deleted later
     partStartRef.current = end
   }
@@ -467,6 +491,7 @@ export function MeetingRecorder({
     const recorder = mediaRecorderRef.current
     if (!recorder || !isRecording) return
     const seconds = recordingTime
+    const levels = liveLevels
 
     // Stop recorder & mic; the final dataavailable fires before onstop
     const blob = await new Promise<Blob>((resolve) => {
@@ -476,11 +501,14 @@ export function MeetingRecorder({
     if (timerRef.current) clearInterval(timerRef.current)
     if (streamRef.current) streamRef.current.getTracks().forEach((t) => t.stop())
     if (chunkUploadIntervalRef.current) clearInterval(chunkUploadIntervalRef.current)
+    meterRef.current?.stop()
+    meterRef.current = null
+    setMeter(null)
     setIsRecording(false)
     setIsPaused(false)
     setRecordingTime(0)
 
-    await savePart(blob, seconds)
+    await savePart(blob, seconds, levels)
   }
 
   const deletePart = async (part: RecordedPart, index: number) => {
@@ -849,17 +877,14 @@ export function MeetingRecorder({
   // ---------------------------------------------------------------------------
   return (
     <div className="rounded-2xl bg-white dark:bg-charcoal border border-off-white dark:border-medium-gray/20 p-6">
-      <div className="flex items-center justify-between mb-4">
-        <h3 className="font-semibold text-dark-gray dark:text-white flex items-center gap-2">
-          <Mic className="w-5 h-5" />
-          Meeting Recording
-        </h3>
-        {!isRecording && (
+      {/* The page already titles this section ("Meeting Recording") */}
+      {!isRecording && (
+        <div className="flex justify-end mb-4">
           <span className="text-xs text-medium-gray">
             {parts.length > 0 ? `${fmt(usedSeconds)} of ${maxRecordingMins} min used` : `Max ${maxRecordingMins} minutes in total`}
           </span>
-        )}
-      </div>
+        </div>
+      )}
 
       {meetingStatus === 'PROPOSED' && !isRecording && parts.length === 0 && !hasExistingRecording && (
         <div className="mb-4 p-3 rounded-xl bg-blue-500/10 border border-blue-500/20 flex items-center gap-2">
@@ -876,82 +901,101 @@ export function MeetingRecorder({
         </div>
       )}
 
-      {/* ---- Recording in progress ---- */}
+      {/* ---- Recording in progress: one track for the whole allowance, drawn from the live mic level ---- */}
       {isRecording && (
-        <div className="space-y-4">
-          <div className="flex items-center justify-center gap-6">
-            <div className="text-center">
-              <div
-                className={`w-4 h-4 rounded-full mx-auto mb-2 ${
-                  isPaused ? 'bg-yellow-500' : 'bg-red-500 animate-pulse'
+        <div className="space-y-5">
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div className="flex flex-wrap items-center gap-x-5 gap-y-3">
+              <span
+                role="status"
+                className={`inline-flex items-center gap-2 h-8 px-3 rounded-full text-[13px] font-bold ${
+                  isPaused ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300' : 'bg-red-500/10 text-red-700 dark:text-red-300'
                 }`}
-              />
-              {parts.length > 0 && <p className="text-xs font-medium text-medium-gray mb-1">Part {parts.length + 1}</p>}
-              <p className="text-3xl font-mono font-bold text-dark-gray dark:text-white">
-                {fmt(recordingTime)}
-              </p>
-              <p className="text-xs text-medium-gray mt-1">
-                {fmt(Math.max(0, remainingSeconds - recordingTime))} remaining{parts.length > 0 ? ' in total' : ''}
-              </p>
+              >
+                <span className={`w-2 h-2 rounded-full ${isPaused ? 'bg-amber-500' : 'bg-red-500 animate-pulse'}`} />
+                {isPaused ? 'Paused' : 'REC'}
+                {parts.length > 0 && <span className="font-medium opacity-80">· Part {parts.length + 1}</span>}
+              </span>
+              <span
+                className={`font-mono text-4xl sm:text-[44px] font-bold leading-none tabular-nums ${
+                  isPaused ? 'text-medium-gray' : 'text-dark-gray dark:text-white'
+                }`}
+              >
+                {fmt(usedSeconds + recordingTime)}
+              </span>
+              <span className="text-sm leading-snug text-medium-gray">
+                of {maxRecordingMins}:00
+                <br />
+                {fmt(Math.max(0, remainingSeconds - recordingTime))} left
+              </span>
+            </div>
+            <div className="flex gap-2.5">
+              <button
+                onClick={pauseRecording}
+                aria-label={isPaused ? 'Resume recording' : 'Pause recording'}
+                className={`inline-flex items-center gap-2 h-11 px-5 rounded-xl text-sm font-semibold border transition-colors ${
+                  isPaused
+                    ? 'border-amber-300 bg-amber-500/10 text-amber-700 hover:bg-amber-500/20 dark:border-amber-500/40 dark:text-amber-300'
+                    : 'border-off-white bg-white text-dark-gray hover:bg-off-white dark:border-medium-gray/30 dark:bg-transparent dark:text-white dark:hover:bg-dark-gray'
+                }`}
+              >
+                {isPaused ? <Play className="w-4 h-4" /> : <Pause className="w-4 h-4" />}
+                {isPaused ? 'Resume' : 'Pause'}
+              </button>
+              <button
+                onClick={stopRecording}
+                aria-label="Stop recording"
+                className="inline-flex items-center gap-2 h-11 px-5 rounded-xl text-sm font-semibold bg-red-600 text-white hover:bg-red-700 transition-colors"
+              >
+                <Square className="w-3.5 h-3.5 fill-current" />
+                Stop
+              </button>
             </div>
           </div>
 
-          {/* Progress bar */}
-          <div className="w-full h-2 bg-off-white dark:bg-charcoal rounded-full overflow-hidden">
-            <div
-              className="h-full bg-gradient-to-r from-red-500 to-orange transition-all duration-1000"
-              style={{ width: `${((usedSeconds + recordingTime) / MAX_DURATION) * 100}%` }}
-            />
-          </div>
+          <RecordingTimeline
+            meter={meter}
+            levels={[...parts.flatMap((p) => p.levels), ...liveLevels]}
+            partSeconds={parts.map((p) => p.seconds)}
+            maxSeconds={MAX_DURATION}
+            paused={isPaused}
+          />
 
-          {/* Chunk backup indicator */}
-          <div className="flex items-center justify-center gap-2 text-xs text-medium-gray">
-            {isUploadingChunk ? (
-              <>
-                <Loader2 className="w-3 h-3 animate-spin text-blue-500" />
-                <span className="text-blue-500">Backing up to server...</span>
-              </>
-            ) : chunksUploaded > 0 ? (
-              <>
-                <CloudUpload className="w-3 h-3 text-green-500" />
-                <span className="text-green-500">
-                  {plural(chunksUploaded, 'backup')} saved to S3
-                </span>
-              </>
-            ) : (
-              <>
-                <CloudUpload className="w-3 h-3" />
-                <span>Audio will back up to S3 every 30s</span>
-              </>
-            )}
-          </div>
-
-          {chunkError && (
-            <div className="text-center">
-              <p className="text-xs text-yellow-600">
-                Backup warning: {chunkError} (will retry)
+          {!isPaused && meter && silentFor(liveLevels) && (
+            <div role="alert" className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/20 flex items-center gap-2">
+              <MicOff className="w-4 h-4 text-amber-600 flex-shrink-0" />
+              <p className="text-sm text-amber-700 dark:text-amber-300">
+                We can&apos;t hear anything. Check that the microphone is on and not muted.
               </p>
             </div>
           )}
 
-          {/* Controls */}
-          <div className="flex items-center justify-center gap-3">
-            <button
-              onClick={pauseRecording}
-              aria-label={isPaused ? 'Resume recording' : 'Pause recording'}
-              className="flex items-center gap-2 px-4 py-2 text-sm font-medium bg-yellow-500/10 text-yellow-600 rounded-xl hover:bg-yellow-500/20 transition-colors"
-            >
-              {isPaused ? <Play className="w-4 h-4" /> : <Pause className="w-4 h-4" />}
-              {isPaused ? 'Resume' : 'Pause'}
-            </button>
-            <button
-              onClick={stopRecording}
-              aria-label="Stop recording"
-              className="flex items-center gap-2 px-4 py-2 text-sm font-medium bg-red-500 text-white rounded-xl hover:bg-red-600 transition-colors"
-            >
-              <Square className="w-4 h-4" />
-              Stop Recording
-            </button>
+          <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5 text-xs text-medium-gray">
+            <span className="inline-flex items-center gap-2">
+              {isUploadingChunk ? (
+                <>
+                  <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-500" />
+                  <span className="text-blue-500">Backing up to server...</span>
+                </>
+              ) : chunksUploaded > 0 ? (
+                <>
+                  <CloudUpload className="w-3.5 h-3.5 text-green-600" />
+                  <span className="text-green-700 dark:text-green-400">{plural(chunksUploaded, 'backup')} saved to S3</span>
+                </>
+              ) : (
+                <>
+                  <CloudUpload className="w-3.5 h-3.5" />
+                  <span>Audio backs up to S3 every 30s</span>
+                </>
+              )}
+              {chunkError && <span className="text-yellow-600">· Backup warning: {chunkError} (will retry)</span>}
+            </span>
+            {meter?.label && (
+              <span className="inline-flex items-center gap-1.5 min-w-0">
+                <Mic className="w-3.5 h-3.5 flex-shrink-0" />
+                <span className="truncate max-w-[260px]">{meter.label}</span>
+              </span>
+            )}
           </div>
         </div>
       )}
@@ -992,7 +1036,7 @@ export function MeetingRecorder({
               <p className="flex-1 min-w-0 text-sm text-dark-gray dark:text-white">
                 The last part ({fmt(unsavedPart.seconds)}) couldn&apos;t be saved to the server{chunkError ? `: ${chunkError}` : ''}.
               </p>
-              <button type="button" onClick={() => savePart(unsavedPart.blob, unsavedPart.seconds)} disabled={isUploadingChunk} className="text-sm font-medium text-orange hover:underline disabled:opacity-50">
+              <button type="button" onClick={() => savePart(unsavedPart.blob, unsavedPart.seconds, unsavedPart.levels)} disabled={isUploadingChunk} className="text-sm font-medium text-orange hover:underline disabled:opacity-50">
                 {isUploadingChunk ? 'Retrying...' : 'Retry upload'}
               </button>
               <button type="button" onClick={() => setUnsavedPart(null)} className="text-sm text-medium-gray hover:text-red-500">
