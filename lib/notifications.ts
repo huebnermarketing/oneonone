@@ -326,7 +326,7 @@ export async function notifyMeetingSkipped(userId: string, withName: string, rea
     type: 'MEETING_SKIPPED',
     title: 'Recurring meeting skipped',
     message: `The one-on-one with ${withName} on ${await whenFor(userId, meetingDate)} was not booked (${reason}).`,
-    link: '/meetings?tab=recurring',
+    link: '/meetings?recur=yes',
   })
 }
 

@@ -35,7 +35,7 @@ interface DialogProps {
 }
 
 /** Pick a new date/time (+ length, optional reason) and send a reschedule request. */
-function RescheduleDialog({ open, onClose, meetingId, durationMinutes, workingDays, otherPartyName, title }: DialogProps) {
+export function RescheduleDialog({ open, onClose, meetingId, durationMinutes, workingDays, otherPartyName, title }: DialogProps) {
   const router = useRouter()
   const f = useFormat()
   const { toastError, toastSuccess } = useToast()

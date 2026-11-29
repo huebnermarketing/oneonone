@@ -1,539 +1,112 @@
 'use client'
 
-import { useState, useCallback, useOptimistic, useTransition } from 'react'
+import { useRef, useState, useTransition } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import {
-  Calendar,
-  Plus,
-  Clock,
-  CheckCircle2,
-  AlertCircle,
-  Repeat,
-  Trash2,
-  Play,
-  Pause,
-  ChevronRight,
-  X,
-} from 'lucide-react'
-import { useFormat } from '@/components/providers/timezone-provider'
-import { UserRole, RecurringFrequency, MeetingStatus } from '@prisma/client'
-import { useToast } from '@/components/ui/toast'
-import { useConfirm } from '@/components/ui/confirm-modal'
-import { MeetingStatusPill, Pill } from '@/components/ui/pill'
-import { formatDuration } from '@/lib/meeting-duration'
-import { DAY_NAMES } from '@/lib/ui'
+import { Calendar, Plus, Search, X } from 'lucide-react'
+import { UserRole } from '@prisma/client'
+import { Select } from '@/components/ui/select'
 import { Pagination } from '@/components/ui/pagination'
-import type { MeetingListStats, MeetingTab } from '@/lib/meeting-list'
-import { absenceChips, type MeetingAbsenceInfo } from '@/lib/absence-format'
-import { AbsenceChips } from '@/components/ui/absence-chip'
+import { cn } from '@/lib/utils'
+import { REASON_META, ACTION_REASONS, type ActionReason, type MeetingRowView, type MeetingTab } from '@/lib/meeting-row'
+import type { MeetingFilters } from '@/lib/meeting-list'
+import type { MeetingAbsenceInfo } from '@/lib/absence-format'
+import { MeetingRows } from './meeting-rows'
 
-interface Meeting {
+interface Option {
   id: string
-  meetingDate: Date
-  status: MeetingStatus
-  formSubmittedAt: Date | string | null
-  employeeId: string
-  reporterId: string
-  recurringScheduleId?: string | null
-  durationMinutes?: number
-  rescheduleDate?: Date | string | null
-  reporter?: { name: string | null } | null
-  employee?: { name: string | null } | null
+  name: string
 }
 
-interface RecurringSchedule {
-  id: string
-  frequency: RecurringFrequency
-  dayOfWeek: number
-  timeOfDay: string
-  isActive: boolean
-  nextMeetingDate: Date | null
-  employee: { id: string; name: string | null }
-  reporter?: { name: string | null } | null
-}
-
-interface MeetingsClientProps {
-  /** The current page only — paging, tab filter and sort happen on the server (lib/meeting-list.ts). */
-  meetings: Meeting[]
-  /** Meetings in the current tab. */
+export interface MeetingsClientProps {
+  /** The current page only — tabs, filters, counts and paging are done on the server (lib/meeting-list.ts) */
+  rows: MeetingRowView[]
+  absences: Record<string, MeetingAbsenceInfo>
+  tab: MeetingTab
+  filters: MeetingFilters
+  counts: Record<MeetingTab, number>
+  reasonCounts: Record<ActionReason, number>
   total: number
   offset: number
   pageSize: number
-  stats: MeetingListStats
-  tab: MeetingTab
-  /** Keka leave / holiday per meeting id (upcoming meetings on this page) */
-  absences?: Record<string, MeetingAbsenceInfo>
-  recurringSchedules: RecurringSchedule[]
+  hasAny: boolean
+  managers: Option[]
+  departments: Option[]
   currentUserId: string
   userRole: UserRole
+  workingDays: number[]
+  requireFormBeforeComplete: boolean
 }
 
-export function MeetingsClient({
-  meetings,
-  total,
-  offset,
-  pageSize,
-  stats,
-  tab,
-  absences = {},
-  recurringSchedules,
-  currentUserId,
-  userRole,
-}: MeetingsClientProps) {
+const TABS: { key: MeetingTab; label: string }[] = [
+  { key: 'upcoming', label: 'Upcoming' },
+  { key: 'action', label: 'Needs action' },
+  { key: 'past', label: 'Past' },
+]
+
+const DOT: Record<'red' | 'amber' | 'purple', string> = { red: 'bg-red-500', amber: 'bg-amber-500', purple: 'bg-purple-500' }
+
+type NavState = { tab: MeetingTab; page: number } & MeetingFilters
+
+const filterSelect =
+  'h-9 rounded-lg border-0 bg-off-white dark:bg-dark-gray py-0 pl-3 pr-8 text-[13px] focus:ring-2 focus:ring-orange/40'
+
+export function MeetingsClient(props: MeetingsClientProps) {
+  const { rows, tab, filters, counts, reasonCounts, total, offset, pageSize, hasAny, userRole } = props
   const router = useRouter()
-  const { toastError } = useToast()
-  const confirm = useConfirm()
-  const f = useFormat()
-  const [isNavigating, startTransition] = useTransition()
-  const [activeTab, setActiveTab] = useOptimistic<MeetingTab>(tab)
-  const [isDeleting, setIsDeleting] = useState<string | null>(null)
-  const [isToggling, setIsToggling] = useState<string | null>(null)
-  const [deletedScheduleIds, setDeletedScheduleIds] = useState<Set<string>>(new Set())
-  const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null)
+  const [isPending, startTransition] = useTransition()
+  const [search, setSearch] = useState(filters.q ?? '')
+  const searchTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
 
-  const navigate = (nextTab: MeetingTab, nextOffset: number) => {
+  const isEmployee = userRole === UserRole.EMPLOYEE
+  const isAdmin = userRole === UserRole.SUPER_ADMIN
+  const canSchedule = !isEmployee
+
+  const current: NavState = { tab, page: Math.floor(offset / pageSize) + 1, ...filters }
+
+  const navigate = (patch: Partial<NavState>) => {
+    const next: NavState = { ...current, page: 1, ...patch }
     const q = new URLSearchParams()
-    if (nextTab !== 'all') q.set('tab', nextTab)
-    const page = Math.floor(nextOffset / pageSize) + 1
-    if (page > 1) q.set('page', String(page))
+    if (next.tab !== 'upcoming') q.set('tab', next.tab)
+    if (next.page > 1) q.set('page', String(next.page))
+    if (next.q) q.set('q', next.q)
+    if (next.managerId) q.set('manager', next.managerId)
+    if (next.departmentId) q.set('dept', next.departmentId)
+    if (next.type) q.set('type', next.type)
+    if (next.recur) q.set('recur', next.recur)
+    if (next.range) q.set('range', String(next.range))
+    if (next.tab === 'action' && next.reason) q.set('reason', next.reason)
     const qs = q.toString()
-    startTransition(() => {
-      setActiveTab(nextTab)
-      router.push(qs ? `/meetings?${qs}` : '/meetings', { scroll: false })
-    })
+    startTransition(() => router.push(qs ? `/meetings?${qs}` : '/meetings', { scroll: false }))
   }
 
-  const showMessage = useCallback((type: 'success' | 'error', text: string) => {
-    setMessage({ type, text })
-    if (type === 'error') {
-      toastError(text)
-    }
-    setTimeout(() => setMessage(null), 5000)
-  }, [toastError])
-
-  const now = new Date()
-  const canSchedule =
-    userRole === UserRole.REPORTER || userRole === UserRole.SUPER_ADMIN
-
-  const visibleRecurring = recurringSchedules.filter(
-    (s) => !deletedScheduleIds.has(s.id)
-  )
-
-  const handleDeleteRecurring = async (id: string) => {
-    if (!await confirm('Are you sure you want to delete this recurring schedule?', { variant: 'danger' })) {
-      return
-    }
-
-    setIsDeleting(id)
-    setMessage(null)
-
-    try {
-      const res = await fetch(`/api/recurring-schedules/${id}`, {
-        method: 'DELETE',
-      })
-
-      const body = await res.json().catch(() => ({ error: 'Invalid response' }))
-      const errorText =
-        typeof body?.error === 'string' ? body.error : 'Failed to delete schedule'
-
-      if (!res.ok) {
-        showMessage('error', errorText)
-        return
-      }
-
-      setDeletedScheduleIds((prev) => new Set(prev).add(id))
-      showMessage('success', 'Recurring schedule deleted.')
-      router.refresh()
-    } catch (err) {
-      const text =
-        err instanceof Error ? err.message : 'Network or server error'
-      showMessage('error', `Delete failed: ${text}`)
-    } finally {
-      setIsDeleting(null)
-    }
+  const onSearch = (value: string) => {
+    setSearch(value)
+    if (searchTimer.current) clearTimeout(searchTimer.current)
+    searchTimer.current = setTimeout(() => navigate({ q: value.trim() || undefined }), 350)
   }
 
-  const handleToggleRecurring = async (id: string, isActive: boolean) => {
-    setIsToggling(id)
-    setMessage(null)
-    try {
-      const res = await fetch(`/api/recurring-schedules/${id}`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ isActive: !isActive }),
-      })
-      if (res.ok) {
-        router.refresh()
-      } else {
-        const body = await res.json().catch(() => ({}))
-        const errorText =
-          typeof body?.error === 'string'
-            ? body.error
-            : 'Failed to update schedule'
-        showMessage('error', errorText)
-      }
-    } catch (err) {
-      const text =
-        err instanceof Error ? err.message : 'Network or server error'
-      showMessage('error', `Update failed: ${text}`)
-    } finally {
-      setIsToggling(null)
-    }
+  const anyFilter = !!(filters.q || filters.managerId || filters.departmentId || filters.type || filters.recur || filters.range)
+  const clearFilters = () => {
+    setSearch('')
+    navigate({ q: undefined, managerId: undefined, departmentId: undefined, type: undefined, recur: undefined, range: undefined, reason: undefined })
   }
 
-  const formatTime = (time: string) => {
-    const [hours, minutes] = time.split(':')
-    const h = parseInt(hours, 10)
-    const ampm = h >= 12 ? 'PM' : 'AM'
-    const hour = h % 12 || 12
-    return `${hour}:${minutes} ${ampm}`
-  }
+  const attention = ACTION_REASONS.filter((r) => reasonCounts[r] > 0).map((r) => {
+    const n = reasonCounts[r]
+    const [one, many] = REASON_META[r].chip
+    const label = r === 'form' && isEmployee ? (n === 1 ? 'form to fill' : 'forms to fill') : n === 1 ? one : many
+    return { reason: r, n, label, active: tab === 'action' && filters.reason === r }
+  })
 
-  const isEmployeeRole = userRole === UserRole.EMPLOYEE
-
-  const renderRecurringList = (schedules: RecurringSchedule[]) => (
-    <div className="divide-y divide-off-white dark:divide-medium-gray/20">
-      {schedules.map((schedule) => {
-        const displayName = isEmployeeRole
-          ? schedule.reporter?.name || 'Your manager'
-          : schedule.employee.name
-
-        return (
-        <div
-          key={schedule.id}
-          className="flex items-center gap-3 sm:gap-4 px-4 sm:px-6 py-3 sm:py-4 even:bg-off-white/40 dark:even:bg-charcoal/40"
-        >
-          <div
-            className={`w-10 h-10 sm:w-12 sm:h-12 rounded-xl flex items-center justify-center flex-shrink-0 ${
-              schedule.isActive ? 'bg-green-500/10' : 'bg-gray-500/10'
-            }`}
-          >
-            <Repeat
-              className={`w-5 h-5 sm:w-6 sm:h-6 ${
-                schedule.isActive ? 'text-green-500' : 'text-gray-400'
-              }`}
-            />
-          </div>
-          <div className="flex-1 min-w-0">
-            <p className="font-medium text-dark-gray dark:text-white text-sm sm:text-base truncate">
-              {displayName}
-            </p>
-            <p className="text-xs sm:text-sm text-medium-gray truncate">
-              {schedule.frequency === 'BIWEEKLY'
-                ? 'Bi-weekly'
-                : schedule.frequency.toLowerCase()}{' '}
-              • {DAY_NAMES[schedule.dayOfWeek]} at{' '}
-              {formatTime(schedule.timeOfDay)}
-            </p>
-          </div>
-          <Pill tone={schedule.isActive ? 'green' : 'neutral'} className="hidden sm:inline-flex">
-            {schedule.isActive ? 'Active' : 'Paused'}
-          </Pill>
-          {canSchedule && (
-            <div className="flex items-center gap-0.5 sm:gap-1 flex-shrink-0">
-              <button
-                type="button"
-                onClick={() =>
-                  handleToggleRecurring(schedule.id, schedule.isActive)
-                }
-                disabled={isToggling === schedule.id}
-                className="p-2 min-w-[44px] min-h-[44px] flex items-center justify-center rounded-lg hover:bg-off-white dark:hover:bg-charcoal transition-colors focus-visible:ring-2 focus-visible:ring-orange/50 focus-visible:outline-none"
-                title={schedule.isActive ? 'Pause' : 'Resume'}
-                aria-label={schedule.isActive ? `Pause schedule for ${displayName ?? 'employee'}` : `Resume schedule for ${displayName ?? 'employee'}`}
-              >
-                {isToggling === schedule.id ? (
-                  <div className="w-4 h-4 border-2 border-medium-gray border-t-transparent rounded-full animate-spin" />
-                ) : schedule.isActive ? (
-                  <Pause className="w-4 h-4 text-medium-gray" />
-                ) : (
-                  <Play className="w-4 h-4 text-medium-gray" />
-                )}
-              </button>
-              <button
-                type="button"
-                onClick={() => handleDeleteRecurring(schedule.id)}
-                disabled={isDeleting === schedule.id}
-                className="p-2 min-w-[44px] min-h-[44px] flex items-center justify-center rounded-lg hover:bg-red-50 dark:hover:bg-red-500/10 transition-colors focus-visible:ring-2 focus-visible:ring-orange/50 focus-visible:outline-none"
-                title="Delete"
-                aria-label={`Delete schedule for ${displayName ?? 'employee'}`}
-              >
-                {isDeleting === schedule.id ? (
-                  <div className="w-4 h-4 border-2 border-red-400 border-t-transparent rounded-full animate-spin" />
-                ) : (
-                  <Trash2 className="w-4 h-4 text-red-500" />
-                )}
-              </button>
-            </div>
-          )}
-        </div>
-        )
-      })}
-    </div>
-  )
-
-  const hasNoData = stats.all === 0 && visibleRecurring.length === 0
-
-  return (
-    <div className={hasNoData ? 'space-y-3 sm:space-y-5' : 'space-y-4 sm:space-y-5'}>
-      {/* Message banner */}
-      {message && (
-        <div
-          className={`flex items-center justify-between gap-4 rounded-xl px-4 py-3 ${
-            message.type === 'success'
-              ? 'bg-green-500/10 text-green-700 dark:text-green-400 border border-green-500/20'
-              : 'bg-red-500/10 text-red-700 dark:text-red-400 border border-red-500/20'
-          }`}
-        >
-          <p className="text-sm font-medium">{message.text}</p>
-          <button
-            type="button"
-            onClick={() => setMessage(null)}
-            className="p-1 rounded hover:bg-black/10 dark:hover:bg-white/10"
-            aria-label="Dismiss"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
-      )}
-
-      {/* Header */}
-      <div className="flex items-center justify-between gap-3">
-        <div className="min-w-0">
-          <h1 className="text-2xl sm:text-3xl font-bold text-dark-gray dark:text-white mb-1">
-            Meetings
-          </h1>
-          <p className="text-sm sm:text-base text-medium-gray">Manage your one-on-one sessions</p>
-        </div>
-        {canSchedule && (
-          <Link
-            href="/meetings/new"
-            className="flex items-center gap-2 px-4 py-2.5 sm:px-5 sm:py-3 bg-dark-gray dark:bg-white text-white dark:text-dark-gray rounded-xl font-medium hover:bg-charcoal dark:hover:bg-off-white transition-colors text-sm sm:text-base flex-shrink-0 active:scale-[0.97] focus-visible:ring-2 focus-visible:ring-orange/50 focus-visible:outline-none"
-          >
-            <Plus className="w-4 h-4 sm:w-5 sm:h-5" />
-            <span className="hidden sm:inline">Schedule Meeting</span>
-            <span className="sm:hidden">Schedule</span>
-          </Link>
-        )}
-      </div>
-
-      {/* Stats — hidden when there's absolutely no data to keep page compact */}
-      {!hasNoData && (
-        <div className="grid grid-cols-3 gap-2 sm:gap-4">
-          <div className="rounded-2xl bg-white dark:bg-charcoal border border-off-white dark:border-medium-gray/20 p-2.5 sm:p-5">
-            <div className="flex items-center gap-2 sm:gap-4">
-              <div className="w-8 h-8 sm:w-12 sm:h-12 rounded-xl bg-blue-500/10 flex items-center justify-center flex-shrink-0">
-                <Clock className="w-4 h-4 sm:w-6 sm:h-6 text-blue-500" />
-              </div>
-              <div>
-                <p className="text-lg sm:text-2xl font-bold text-dark-gray dark:text-white">
-                  {stats.upcoming}
-                </p>
-                <p className="text-xs sm:text-sm text-medium-gray">Upcoming</p>
-              </div>
-            </div>
-          </div>
-          <div className="rounded-2xl bg-white dark:bg-charcoal border border-off-white dark:border-medium-gray/20 p-2.5 sm:p-5">
-            <div className="flex items-center gap-2 sm:gap-4">
-              <div className="w-8 h-8 sm:w-12 sm:h-12 rounded-xl bg-green-500/10 flex items-center justify-center flex-shrink-0">
-                <CheckCircle2 className="w-4 h-4 sm:w-6 sm:h-6 text-green-500" />
-              </div>
-              <div>
-                <p className="text-lg sm:text-2xl font-bold text-dark-gray dark:text-white">
-                  {stats.completed}
-                </p>
-                <p className="text-xs sm:text-sm text-medium-gray">Completed</p>
-              </div>
-            </div>
-          </div>
-          {stats.pendingForm > 0 ? (
-            <div className="rounded-2xl bg-amber-500/5 border border-amber-500/20 p-2.5 sm:p-5">
-              <div className="flex items-center gap-2 sm:gap-4">
-                <div className="w-8 h-8 sm:w-12 sm:h-12 rounded-xl bg-amber-500/10 flex items-center justify-center flex-shrink-0">
-                  <AlertCircle className="w-4 h-4 sm:w-6 sm:h-6 text-amber-500" />
-                </div>
-                <div className="min-w-0">
-                  <p className="text-lg sm:text-2xl font-bold text-amber-600 dark:text-amber-400">
-                    {stats.pendingForm}
-                  </p>
-                  <p className="text-xs sm:text-sm text-medium-gray">Pending Form</p>
-                </div>
-              </div>
-            </div>
-          ) : (
-            <div className="rounded-2xl bg-white dark:bg-charcoal border border-off-white dark:border-medium-gray/20 p-2.5 sm:p-5">
-              <div className="flex items-center gap-2 sm:gap-4">
-                <div className="w-8 h-8 sm:w-12 sm:h-12 rounded-xl sm:rounded-2xl bg-off-white dark:bg-dark-gray flex items-center justify-center flex-shrink-0">
-                  <Repeat className="w-4 h-4 sm:w-6 sm:h-6 text-dark-gray dark:text-white" />
-                </div>
-                <div className="min-w-0">
-                  <p className="text-lg sm:text-2xl font-bold text-dark-gray dark:text-white">
-                    {recurringSchedules.length}
-                  </p>
-                  <p className="text-xs sm:text-sm text-medium-gray">Recurring</p>
-                </div>
-              </div>
-            </div>
-          )}
-        </div>
-      )}
-
-
-      {/* Tabs — visible for all users when there's data */}
-      {!hasNoData && (
-        <div className="overflow-x-auto">
-          <div className="flex gap-1 p-1 bg-off-white dark:bg-charcoal rounded-xl w-fit min-w-0" role="tablist" aria-label="Meeting type">
-          {(['all', 'one-time', 'recurring'] as const).map((tab) => (
-            <button
-              key={tab}
-              type="button"
-              role="tab"
-              aria-selected={activeTab === tab}
-              onClick={() => { if (tab !== activeTab) navigate(tab, 0) }}
-              className={`flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-lg transition-colors focus-visible:ring-2 focus-visible:ring-orange/50 focus-visible:outline-none ${
-                activeTab === tab
-                  ? 'bg-white dark:bg-charcoal text-dark-gray dark:text-white shadow-sm'
-                  : 'text-medium-gray hover:text-dark-gray dark:hover:text-white'
-              }`}
-            >
-              {tab === 'all' && <Calendar className="w-4 h-4" />}
-              {tab === 'one-time' && <Clock className="w-4 h-4" />}
-              {tab === 'recurring' && <Repeat className="w-4 h-4" />}
-              {tab === 'all' ? 'All' : tab === 'one-time' ? 'One-time' : 'Recurring'}
-            </button>
-          ))}
-          </div>
-        </div>
-      )}
-
-      {/* Recurring schedules management section (only on 'recurring' tab) */}
-      {activeTab === 'recurring' && visibleRecurring.length > 0 && (
-        <div className="rounded-2xl bg-white dark:bg-charcoal border border-off-white dark:border-medium-gray/20 overflow-hidden">
-          <div className="px-6 py-3 border-b border-off-white dark:border-medium-gray/20 flex items-center justify-between">
-            <h3 className="font-semibold text-dark-gray dark:text-white">
-              Recurring Schedules
-            </h3>
-            {canSchedule && (
-              <Link
-                href="/meetings/recurring"
-                className="flex items-center gap-2 px-3 py-1.5 text-sm font-medium text-medium-gray hover:text-dark-gray dark:hover:text-white rounded-lg hover:bg-off-white dark:hover:bg-charcoal transition-colors"
-              >
-                <Plus className="w-4 h-4" />
-                Manage
-              </Link>
-            )}
-          </div>
-          {renderRecurringList(visibleRecurring)}
-        </div>
-      )}
-
-      {/* Meetings list */}
-      {meetings.length > 0 ? (
-        <div
-          aria-busy={isNavigating}
-          className={`rounded-2xl bg-white dark:bg-charcoal border border-off-white dark:border-medium-gray/20 overflow-hidden transition-opacity ${isNavigating ? 'opacity-60' : ''}`}
-        >
-          <div className="divide-y divide-off-white dark:divide-medium-gray/20">
-            {meetings.map((meeting) => {
-              const meetingDate = new Date(meeting.meetingDate)
-              const isPast = meetingDate < now
-              const needsForm =
-                isPast &&
-                meeting.status === 'SCHEDULED' &&
-                !meeting.formSubmittedAt
-              const isEmployee = meeting.employeeId === currentUserId
-              const otherPerson = isEmployee
-                ? meeting.reporter
-                : meeting.employee
-
-              return (
-                <Link
-                  key={meeting.id}
-                  href={`/meetings/${meeting.id}`}
-                  className="flex items-center gap-3 sm:gap-4 px-4 sm:px-6 py-3 sm:py-4 even:bg-off-white/40 dark:even:bg-charcoal/40 hover:bg-off-white/70 dark:hover:bg-charcoal/60 active:bg-off-white dark:active:bg-charcoal transition-colors"
-                >
-                  <div
-                    className={`w-10 h-10 sm:w-12 sm:h-12 rounded-xl flex items-center justify-center flex-shrink-0 ${
-                      meeting.status === 'COMPLETED'
-                        ? 'bg-green-500/10'
-                        : needsForm
-                          ? 'bg-amber-500/10'
-                          : 'bg-blue-500/10'
-                    }`}
-                  >
-                    {meeting.recurringScheduleId ? (
-                      <Repeat className={`w-5 h-5 sm:w-6 sm:h-6 ${meeting.status === 'COMPLETED' ? 'text-green-500' : needsForm ? 'text-amber-500' : 'text-blue-500'}`} />
-                    ) : (
-                      <Calendar className={`w-5 h-5 sm:w-6 sm:h-6 ${meeting.status === 'COMPLETED' ? 'text-green-500' : needsForm ? 'text-amber-500' : 'text-blue-500'}`} />
-                    )}
-                  </div>
-                  <div className="flex-1 min-w-0">
-                    <div className="flex items-center gap-2">
-                      <p className="font-medium text-dark-gray dark:text-white text-sm sm:text-base truncate">
-                        {otherPerson?.name ?? 'Unknown'}
-                      </p>
-                      {needsForm && isEmployee && (
-                        <Pill tone="amber" className="flex-shrink-0">Form needed</Pill>
-                      )}
-                      {meeting.status === 'SCHEDULED' && meeting.rescheduleDate && (
-                        <Pill tone="amber" dot className="flex-shrink-0">Reschedule pending</Pill>
-                      )}
-                      <AbsenceChips chips={absenceChips(absences[meeting.id], meeting, currentUserId)} />
-                    </div>
-                    <p className="text-xs sm:text-sm text-medium-gray">
-                      {f.meetingShort(meetingDate)}
-                      {meeting.durationMinutes ? ` · ${formatDuration(meeting.durationMinutes)}` : ''}
-                    </p>
-                  </div>
-                  <MeetingStatusPill status={meeting.status} isPast={isPast} className="flex-shrink-0" />
-                  <ChevronRight className="w-4 h-4 sm:w-5 sm:h-5 text-light-gray hidden sm:block" />
-                </Link>
-              )
-            })}
-          </div>
-          <Pagination
-            offset={offset}
-            limit={pageSize}
-            total={total}
-            onChange={(next) => navigate(activeTab, next)}
-            noun="meetings"
-            className="px-4 py-3 border-t border-off-white dark:border-medium-gray/20"
-          />
-        </div>
-      ) : !hasNoData ? (
-        <div className="rounded-2xl bg-white dark:bg-charcoal border border-off-white dark:border-medium-gray/20 p-6 sm:p-8 text-center">
-          {activeTab === 'recurring' ? (
-            <Repeat className="w-10 h-10 sm:w-12 sm:h-12 text-light-gray mx-auto mb-2 sm:mb-3" />
-          ) : (
-            <Calendar className="w-10 h-10 sm:w-12 sm:h-12 text-light-gray mx-auto mb-2 sm:mb-3" />
-          )}
-          <h3 className="text-base sm:text-lg font-semibold text-dark-gray dark:text-white mb-1">
-            {activeTab === 'one-time' ? 'No one-time meetings' : activeTab === 'recurring' ? 'No recurring meetings' : 'No meetings yet'}
-          </h3>
-          <p className="text-sm text-medium-gray max-w-md mx-auto mb-3 sm:mb-4">
-            {canSchedule
-              ? activeTab === 'recurring'
-                ? 'Set up a recurring schedule to automatically create meetings.'
-                : 'Get started by scheduling your first one-on-one meeting.'
-              : 'Your manager will schedule one-on-one meetings with you.'}
-          </p>
-          {canSchedule && (
-            <Link
-              href={activeTab === 'recurring' ? '/meetings/recurring' : '/meetings/new'}
-              className="inline-flex items-center gap-2 px-5 py-2.5 bg-dark-gray dark:bg-white text-white dark:text-dark-gray rounded-xl font-medium hover:bg-charcoal dark:hover:bg-off-white transition-colors text-sm"
-            >
-              <Plus className="w-4 h-4" />
-              {activeTab === 'recurring' ? 'Create Schedule' : 'Schedule Meeting'}
-            </Link>
-          )}
-        </div>
-      ) : hasNoData ? (
-        <div className="rounded-2xl bg-white dark:bg-charcoal border border-off-white dark:border-medium-gray/20 p-6 sm:p-8 text-center">
-          <Calendar className="w-10 h-10 sm:w-12 sm:h-12 text-light-gray mx-auto mb-2 sm:mb-3" />
-          <h3 className="text-base sm:text-lg font-semibold text-dark-gray dark:text-white mb-1">
-            No meetings yet
-          </h3>
-          <p className="text-sm text-medium-gray max-w-md mx-auto mb-3 sm:mb-4">
+  if (!hasAny) {
+    return (
+      <div className="space-y-6">
+        <Header canSchedule={canSchedule} subtitle={subtitleFor(userRole)} />
+        <div className="rounded-2xl bg-white dark:bg-charcoal border border-off-white dark:border-medium-gray/20 p-8 text-center">
+          <Calendar className="w-12 h-12 text-light-gray mx-auto mb-3" aria-hidden="true" />
+          <h2 className="text-lg font-semibold text-dark-gray dark:text-white mb-1">No meetings yet</h2>
+          <p className="text-sm text-medium-gray max-w-md mx-auto mb-4">
             {canSchedule
               ? 'Get started by scheduling your first one-on-one meeting or a recurring schedule.'
               : 'Your manager will schedule one-on-one meetings with you.'}
@@ -541,14 +114,259 @@ export function MeetingsClient({
           {canSchedule && (
             <Link
               href="/meetings/new"
-              className="inline-flex items-center gap-2 px-5 py-2.5 bg-dark-gray dark:bg-white text-white dark:text-dark-gray rounded-xl font-medium hover:bg-charcoal dark:hover:bg-off-white transition-colors text-sm"
+              className="inline-flex items-center gap-2 px-5 py-2.5 bg-orange text-white rounded-xl font-medium hover:bg-orange-hover transition-colors text-sm"
             >
-              <Plus className="w-4 h-4" />
-              Schedule Meeting
+              <Plus className="w-4 h-4" aria-hidden="true" />
+              Schedule meeting
             </Link>
           )}
         </div>
-      ) : null}
+      </div>
+    )
+  }
+
+  return (
+    <div className="space-y-5 sm:space-y-6">
+      <div className="space-y-4">
+        <Header canSchedule={canSchedule} subtitle={subtitleFor(userRole)} />
+        {attention.length > 0 && (
+          <div role="group" aria-label="Needs attention" className="flex flex-wrap items-center gap-2">
+            {attention.map((a) => (
+              <button
+                key={a.reason}
+                type="button"
+                aria-pressed={a.active}
+                onClick={() => navigate({ tab: 'action', reason: a.active ? undefined : a.reason })}
+                className={cn(
+                  'inline-flex items-center gap-2 h-8 px-3 rounded-full bg-white dark:bg-charcoal text-[13px] text-dark-gray dark:text-white transition-colors focus-visible:ring-2 focus-visible:ring-orange/50 focus-visible:outline-none',
+                  a.active
+                    ? 'border-[1.5px] border-dark-gray dark:border-white'
+                    : 'border border-light-gray/50 dark:border-medium-gray/30 hover:border-light-gray'
+                )}
+              >
+                <span aria-hidden="true" className={cn('w-[7px] h-[7px] rounded-full', DOT[REASON_META[a.reason].tone])} />
+                <span className="font-bold tabular-nums">{a.n}</span>
+                {a.label}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+
+      <section
+        aria-busy={isPending}
+        className={cn(
+          'rounded-2xl bg-white dark:bg-charcoal border border-off-white dark:border-medium-gray/20 overflow-hidden transition-opacity',
+          isPending && 'opacity-60'
+        )}
+      >
+        <div className="flex flex-wrap items-center justify-between gap-x-5 gap-y-1 px-4 sm:px-5 border-b border-off-white dark:border-medium-gray/20">
+          <div role="tablist" aria-label="Meetings" className="flex gap-5 sm:gap-7 overflow-x-auto">
+            {TABS.map((t) => {
+              const selected = t.key === tab
+              const n = counts[t.key]
+              return (
+                <button
+                  key={t.key}
+                  type="button"
+                  role="tab"
+                  aria-selected={selected}
+                  onClick={() => !selected && navigate({ tab: t.key, reason: undefined })}
+                  className={cn(
+                    'inline-flex items-center gap-2 h-14 -mb-px border-b-2 text-sm whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:text-dark-gray',
+                    selected
+                      ? 'border-orange font-semibold text-dark-gray dark:text-white'
+                      : 'border-transparent font-medium text-medium-gray hover:text-dark-gray dark:hover:text-white'
+                  )}
+                >
+                  {t.label}
+                  <span
+                    className={cn(
+                      'inline-flex items-center justify-center min-w-5 h-5 px-1.5 rounded-full text-xs font-semibold tabular-nums',
+                      t.key === 'action' && n > 0
+                        ? 'bg-red-500/10 text-red-600 dark:text-red-400'
+                        : selected
+                          ? 'bg-dark-gray text-white dark:bg-white dark:text-dark-gray'
+                          : 'bg-off-white text-dark-gray/70 dark:bg-dark-gray dark:text-white/70'
+                    )}
+                  >
+                    {n}
+                  </span>
+                </button>
+              )
+            })}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 py-2.5">
+            {!isEmployee && (
+              <label className="relative w-full sm:w-56">
+                <span className="sr-only">Search person</span>
+                <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 w-4 h-4 text-medium-gray" aria-hidden="true" />
+                <input
+                  type="search"
+                  value={search}
+                  onChange={(e) => onSearch(e.target.value)}
+                  placeholder="Search person"
+                  className="w-full h-9 pl-8 pr-3 rounded-lg bg-off-white dark:bg-dark-gray text-[13px] text-dark-gray dark:text-white placeholder:text-medium-gray border-0 focus:outline-none focus:ring-2 focus:ring-orange/40"
+                />
+              </label>
+            )}
+            {isAdmin && props.managers.length > 0 && (
+              <Select aria-label="Manager" value={filters.managerId ?? ''} onChange={(e) => navigate({ managerId: e.target.value || undefined })} className={filterSelect}>
+                <option value="">All managers</option>
+                {props.managers.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.name}
+                  </option>
+                ))}
+              </Select>
+            )}
+            {!isEmployee && props.departments.length > 0 && (
+              <Select aria-label="Department" value={filters.departmentId ?? ''} onChange={(e) => navigate({ departmentId: e.target.value || undefined })} className={filterSelect}>
+                <option value="">All departments</option>
+                {props.departments.map((d) => (
+                  <option key={d.id} value={d.id}>
+                    {d.name}
+                  </option>
+                ))}
+              </Select>
+            )}
+            <Select
+              aria-label="Meeting type"
+              value={filters.type ?? ''}
+              onChange={(e) => navigate({ type: (e.target.value || undefined) as MeetingFilters['type'] })}
+              className={filterSelect}
+            >
+              <option value="">Any type</option>
+              <option value="IN_PERSON">In person</option>
+              <option value="ZOOM">Zoom</option>
+            </Select>
+            <Select
+              aria-label="Recurrence"
+              value={filters.recur ?? ''}
+              onChange={(e) => navigate({ recur: (e.target.value || undefined) as MeetingFilters['recur'] })}
+              className={filterSelect}
+            >
+              <option value="">Recurring + one-off</option>
+              <option value="yes">Recurring only</option>
+              <option value="no">One-off only</option>
+            </Select>
+            <Select
+              aria-label="Date range"
+              value={filters.range ? String(filters.range) : ''}
+              onChange={(e) => navigate({ range: e.target.value ? (Number(e.target.value) as MeetingFilters['range']) : undefined })}
+              className={filterSelect}
+            >
+              <option value="">Any date</option>
+              <option value="7">Within 7 days</option>
+              <option value="30">Within 30 days</option>
+            </Select>
+            {anyFilter && (
+              <button
+                type="button"
+                onClick={clearFilters}
+                className="h-9 px-2.5 rounded-lg text-[13px] font-semibold text-orange-700 dark:text-orange hover:bg-off-white dark:hover:bg-dark-gray"
+              >
+                Clear
+              </button>
+            )}
+          </div>
+        </div>
+
+        {tab === 'action' && filters.reason && (
+          <div className="flex items-center gap-2 px-4 sm:px-5 py-2.5 bg-off-white/60 dark:bg-dark-gray/40 border-b border-off-white dark:border-medium-gray/20 text-[13px] text-medium-gray">
+            Showing only
+            <span className="inline-flex items-center gap-1 h-7 pl-2.5 pr-1 rounded-full bg-dark-gray dark:bg-white text-white dark:text-dark-gray font-medium">
+              {REASON_META[filters.reason].issue}
+              <button
+                type="button"
+                onClick={() => navigate({ reason: undefined })}
+                aria-label="Show all issues"
+                className="w-[22px] h-[22px] rounded-full bg-white/15 dark:bg-dark-gray/15 flex items-center justify-center"
+              >
+                <X className="w-3 h-3" aria-hidden="true" />
+              </button>
+            </span>
+          </div>
+        )}
+
+        {rows.length > 0 ? (
+          <MeetingRows
+            rows={rows}
+            tab={tab}
+            absences={props.absences}
+            currentUserId={props.currentUserId}
+            isEmployee={isEmployee}
+            showManager={!isEmployee}
+            workingDays={props.workingDays}
+            requireFormBeforeComplete={props.requireFormBeforeComplete}
+          />
+        ) : (
+          <div className="px-5 py-14 text-center">
+            <p className="text-[15px] font-semibold text-dark-gray dark:text-white">
+              {anyFilter || filters.reason ? 'No meetings match these filters' : EMPTY_TAB[tab]}
+            </p>
+            {anyFilter && (
+              <button
+                type="button"
+                onClick={clearFilters}
+                className="mt-3 h-10 px-4 rounded-xl border border-off-white dark:border-medium-gray/30 text-sm font-semibold text-dark-gray dark:text-white hover:bg-off-white dark:hover:bg-dark-gray"
+              >
+                Clear filters
+              </button>
+            )}
+          </div>
+        )}
+
+        <Pagination
+          offset={offset}
+          limit={pageSize}
+          total={total}
+          onChange={(next) => navigate({ ...filters, page: Math.floor(next / pageSize) + 1 })}
+          noun="meetings"
+          className="px-4 sm:px-5 py-3 border-t border-off-white dark:border-medium-gray/20"
+        />
+      </section>
+    </div>
+  )
+}
+
+const EMPTY_TAB: Record<MeetingTab, string> = {
+  upcoming: 'No upcoming meetings',
+  action: 'Nothing needs your attention',
+  past: 'No past meetings yet',
+}
+
+function subtitleFor(role: UserRole) {
+  if (role === UserRole.SUPER_ADMIN) return 'Every one-on-one across the company'
+  if (role === UserRole.REPORTER) return 'One-on-ones with your team'
+  return 'Your one-on-ones with your manager'
+}
+
+function Header({ canSchedule, subtitle }: { canSchedule: boolean; subtitle: string }) {
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-4">
+      <div className="min-w-0 flex-[1_1_240px]">
+        <h1 className="text-2xl sm:text-3xl font-bold text-dark-gray dark:text-white">Meetings</h1>
+        <p className="mt-1 text-sm sm:text-base text-medium-gray">{subtitle}</p>
+      </div>
+      {canSchedule && (
+        <div className="flex flex-wrap gap-2.5 flex-none">
+          <Link
+            href="/meetings/recurring"
+            className="inline-flex items-center h-11 px-4 sm:px-5 rounded-xl border border-light-gray/60 dark:border-medium-gray/40 bg-white dark:bg-charcoal text-sm font-semibold text-dark-gray dark:text-white hover:bg-off-white dark:hover:bg-dark-gray transition-colors focus-visible:ring-2 focus-visible:ring-orange/50 focus-visible:outline-none"
+          >
+            Recurring schedules
+          </Link>
+          <Link
+            href="/meetings/new"
+            className="inline-flex items-center gap-2 h-11 px-4 sm:px-5 rounded-xl bg-orange text-white text-sm font-semibold hover:bg-orange-hover transition-colors focus-visible:ring-2 focus-visible:ring-orange/50 focus-visible:ring-offset-2 focus-visible:outline-none"
+          >
+            <Plus className="w-4 h-4" aria-hidden="true" />
+            Schedule meeting
+          </Link>
+        </div>
+      )}
     </div>
   )
 }
