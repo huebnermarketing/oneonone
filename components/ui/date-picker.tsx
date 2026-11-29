@@ -21,6 +21,8 @@ interface DatePickerProps {
   dateHints?: Record<string, string>
   /** Called with the first and last day ("YYYY-MM-DD") of the month being shown, so callers can load its data */
   onVisibleMonthChange?: (from: string, to: string) => void
+  /** Always-open calendar in the page flow (no trigger button / dropdown) */
+  inline?: boolean
 }
 
 const MONTHS = [
@@ -42,6 +44,7 @@ export function DatePicker({
   disabledDates,
   dateHints,
   onVisibleMonthChange,
+  inline = false,
 }: DatePickerProps) {
   const [isOpen, setIsOpen] = useState(false)
   const [dropdownRect, setDropdownRect] = useState<{ top: number; left: number } | null>(null)
@@ -53,11 +56,11 @@ export function DatePicker({
   const viewYear = viewDate.getFullYear()
   const viewMonth = viewDate.getMonth()
   useEffect(() => {
-    if (!isOpen || !onVisibleMonthChange) return
+    if (!(isOpen || inline) || !onVisibleMonthChange) return
     const pad = (n: number) => String(n).padStart(2, '0')
     const last = new Date(viewYear, viewMonth + 1, 0).getDate()
     onVisibleMonthChange(`${viewYear}-${pad(viewMonth + 1)}-01`, `${viewYear}-${pad(viewMonth + 1)}-${pad(last)}`)
-  }, [isOpen, viewYear, viewMonth, onVisibleMonthChange])
+  }, [isOpen, inline, viewYear, viewMonth, onVisibleMonthChange])
   const dropdownRef = useRef<HTMLDivElement>(null)
 
   // Parse the value to display
@@ -246,6 +249,143 @@ export function DatePicker({
     }
   }
 
+  const panel = (
+    <>
+    {/* Quick Select */}
+    <div className="flex gap-2 p-3 border-b border-off-white dark:border-medium-gray/20 bg-off-white/50 dark:bg-charcoal/50">
+      <button
+        type="button"
+        onClick={() => quickSelect('today')}
+        disabled={isDateDisabled(new Date())}
+        className="disabled:opacity-40 disabled:cursor-not-allowed flex-1 px-3 py-2 text-xs font-medium text-medium-gray hover:text-dark-gray dark:hover:text-white hover:bg-white dark:hover:bg-dark-gray rounded-lg transition-colors"
+      >
+        Today
+      </button>
+      <button
+        type="button"
+        onClick={() => quickSelect('tomorrow')}
+        className="flex-1 px-3 py-2 text-xs font-medium text-medium-gray hover:text-dark-gray dark:hover:text-white hover:bg-white dark:hover:bg-dark-gray rounded-lg transition-colors"
+      >
+        Tomorrow
+      </button>
+      <button
+        type="button"
+        onClick={() => quickSelect('nextWeek')}
+        className="flex-1 px-3 py-2 text-xs font-medium text-medium-gray hover:text-dark-gray dark:hover:text-white hover:bg-white dark:hover:bg-dark-gray rounded-lg transition-colors"
+      >
+        Next Week
+      </button>
+    </div>
+
+    {/* Month Navigation */}
+    <div className="flex items-center justify-between px-4 py-3 border-b border-off-white dark:border-medium-gray/20">
+      <button
+        type="button"
+        onClick={prevMonth}
+        className="w-8 h-8 flex items-center justify-center rounded-lg hover:bg-off-white dark:hover:bg-charcoal transition-colors"
+      >
+        <ChevronLeft className="w-5 h-5 text-medium-gray" />
+      </button>
+      <h3 className="text-sm font-semibold text-dark-gray dark:text-white">
+        {MONTHS[viewDate.getMonth()]} {viewDate.getFullYear()}
+      </h3>
+      <button
+        type="button"
+        onClick={nextMonth}
+        className="w-8 h-8 flex items-center justify-center rounded-lg hover:bg-off-white dark:hover:bg-charcoal transition-colors"
+      >
+        <ChevronRight className="w-5 h-5 text-medium-gray" />
+      </button>
+    </div>
+
+    {/* Calendar Grid */}
+    <div className="p-3">
+      {/* Day Headers */}
+      <div className="grid grid-cols-7 mb-2">
+        {DAYS.map(day => (
+          <div key={day} className="h-8 flex items-center justify-center">
+            <span className="text-xs font-medium text-medium-gray">{day}</span>
+          </div>
+        ))}
+      </div>
+
+      {/* Days Grid */}
+      <div className="grid grid-cols-7 gap-1">
+        {generateCalendarDays().map((item, index) => {
+          const disabled = isDateDisabled(item.date)
+          const selected = isDateSelected(item.date)
+          const today = isToday(item.date)
+          const hint = item.isCurrentMonth ? dateHints?.[formatDateValue(item.date)] : undefined
+
+          return (
+            <button
+              key={index}
+              type="button"
+              title={hint}
+              aria-label={hint ? `${item.day}: ${hint}` : undefined}
+              onClick={() => item.isCurrentMonth && selectDate(item.day)}
+              disabled={disabled || !item.isCurrentMonth}
+              className={cn(
+                'relative h-10 w-full rounded-xl text-sm font-medium transition-all',
+                'flex items-center justify-center',
+                // Not current month
+                !item.isCurrentMonth && 'text-light-gray dark:text-medium-gray/50 cursor-default',
+                // Current month - default
+                item.isCurrentMonth && !selected && !today && !disabled && 
+                  'text-dark-gray dark:text-white hover:bg-off-white dark:hover:bg-charcoal',
+                // Today
+                today && !selected && 
+                  'bg-off-white dark:bg-charcoal text-dark-gray dark:text-white font-semibold',
+                // Selected
+                selected && 
+                  'bg-dark-gray dark:bg-white text-white dark:text-dark-gray shadow-lg',
+                // Disabled
+                disabled && item.isCurrentMonth && 
+                  'text-light-gray dark:text-medium-gray/50 cursor-not-allowed hover:bg-transparent'
+              )}
+            >
+              {item.day}
+              {hint && (
+                <span aria-hidden="true" className={cn('absolute bottom-1 left-1/2 -translate-x-1/2 w-1 h-1 rounded-full', disabled ? 'bg-red-400' : 'bg-amber-500')} />
+              )}
+            </button>
+          )
+        })}
+      </div>
+    </div>
+
+    {/* Clear Button */}
+    {selectedDate && (
+      <div className="px-3 pb-3">
+        <button
+          type="button"
+          onClick={() => {
+            onChange('')
+            setIsOpen(false)
+          }}
+          className="w-full py-2 text-xs font-medium text-medium-gray hover:text-red-500 rounded-lg transition-colors"
+        >
+          Clear Date
+        </button>
+      </div>
+    )}
+    </>
+  )
+
+  if (inline) {
+    return (
+      <div className={className}>
+        {label && (
+          <p className="flex items-center gap-2 text-sm font-medium text-dark-gray dark:text-white mb-2">
+            <Calendar className="w-4 h-4 text-medium-gray" aria-hidden="true" />
+            {label}
+          </p>
+        )}
+        <div className="rounded-2xl border border-off-white dark:border-medium-gray/20 bg-white dark:bg-charcoal overflow-hidden">{panel}</div>
+      </div>
+    )
+  }
+
   return (
     <div ref={containerRef} className={cn('relative overflow-visible', className)}>
       {label && (
@@ -285,124 +425,7 @@ export function DatePicker({
           className="fixed z-[9999] w-[320px] bg-white dark:bg-charcoal rounded-2xl border border-off-white dark:border-medium-gray/20 shadow-2xl animate-in fade-in-0 zoom-in-95 duration-200"
           style={{ top: dropdownRect.top, left: dropdownRect.left }}
         >
-          {/* Quick Select */}
-          <div className="flex gap-2 p-3 border-b border-off-white dark:border-medium-gray/20 bg-off-white/50 dark:bg-charcoal/50">
-            <button
-              type="button"
-              onClick={() => quickSelect('today')}
-              disabled={isDateDisabled(new Date())}
-              className="disabled:opacity-40 disabled:cursor-not-allowed flex-1 px-3 py-2 text-xs font-medium text-medium-gray hover:text-dark-gray dark:hover:text-white hover:bg-white dark:hover:bg-dark-gray rounded-lg transition-colors"
-            >
-              Today
-            </button>
-            <button
-              type="button"
-              onClick={() => quickSelect('tomorrow')}
-              className="flex-1 px-3 py-2 text-xs font-medium text-medium-gray hover:text-dark-gray dark:hover:text-white hover:bg-white dark:hover:bg-dark-gray rounded-lg transition-colors"
-            >
-              Tomorrow
-            </button>
-            <button
-              type="button"
-              onClick={() => quickSelect('nextWeek')}
-              className="flex-1 px-3 py-2 text-xs font-medium text-medium-gray hover:text-dark-gray dark:hover:text-white hover:bg-white dark:hover:bg-dark-gray rounded-lg transition-colors"
-            >
-              Next Week
-            </button>
-          </div>
-
-          {/* Month Navigation */}
-          <div className="flex items-center justify-between px-4 py-3 border-b border-off-white dark:border-medium-gray/20">
-            <button
-              type="button"
-              onClick={prevMonth}
-              className="w-8 h-8 flex items-center justify-center rounded-lg hover:bg-off-white dark:hover:bg-charcoal transition-colors"
-            >
-              <ChevronLeft className="w-5 h-5 text-medium-gray" />
-            </button>
-            <h3 className="text-sm font-semibold text-dark-gray dark:text-white">
-              {MONTHS[viewDate.getMonth()]} {viewDate.getFullYear()}
-            </h3>
-            <button
-              type="button"
-              onClick={nextMonth}
-              className="w-8 h-8 flex items-center justify-center rounded-lg hover:bg-off-white dark:hover:bg-charcoal transition-colors"
-            >
-              <ChevronRight className="w-5 h-5 text-medium-gray" />
-            </button>
-          </div>
-
-          {/* Calendar Grid */}
-          <div className="p-3">
-            {/* Day Headers */}
-            <div className="grid grid-cols-7 mb-2">
-              {DAYS.map(day => (
-                <div key={day} className="h-8 flex items-center justify-center">
-                  <span className="text-xs font-medium text-medium-gray">{day}</span>
-                </div>
-              ))}
-            </div>
-
-            {/* Days Grid */}
-            <div className="grid grid-cols-7 gap-1">
-              {generateCalendarDays().map((item, index) => {
-                const disabled = isDateDisabled(item.date)
-                const selected = isDateSelected(item.date)
-                const today = isToday(item.date)
-                const hint = item.isCurrentMonth ? dateHints?.[formatDateValue(item.date)] : undefined
-
-                return (
-                  <button
-                    key={index}
-                    type="button"
-                    title={hint}
-                    aria-label={hint ? `${item.day}: ${hint}` : undefined}
-                    onClick={() => item.isCurrentMonth && selectDate(item.day)}
-                    disabled={disabled || !item.isCurrentMonth}
-                    className={cn(
-                      'relative h-10 w-full rounded-xl text-sm font-medium transition-all',
-                      'flex items-center justify-center',
-                      // Not current month
-                      !item.isCurrentMonth && 'text-light-gray dark:text-medium-gray/50 cursor-default',
-                      // Current month - default
-                      item.isCurrentMonth && !selected && !today && !disabled && 
-                        'text-dark-gray dark:text-white hover:bg-off-white dark:hover:bg-charcoal',
-                      // Today
-                      today && !selected && 
-                        'bg-off-white dark:bg-charcoal text-dark-gray dark:text-white font-semibold',
-                      // Selected
-                      selected && 
-                        'bg-dark-gray dark:bg-white text-white dark:text-dark-gray shadow-lg',
-                      // Disabled
-                      disabled && item.isCurrentMonth && 
-                        'text-light-gray dark:text-medium-gray/50 cursor-not-allowed hover:bg-transparent'
-                    )}
-                  >
-                    {item.day}
-                    {hint && (
-                      <span aria-hidden="true" className={cn('absolute bottom-1 left-1/2 -translate-x-1/2 w-1 h-1 rounded-full', disabled ? 'bg-red-400' : 'bg-amber-500')} />
-                    )}
-                  </button>
-                )
-              })}
-            </div>
-          </div>
-
-          {/* Clear Button */}
-          {selectedDate && (
-            <div className="px-3 pb-3">
-              <button
-                type="button"
-                onClick={() => {
-                  onChange('')
-                  setIsOpen(false)
-                }}
-                className="w-full py-2 text-xs font-medium text-medium-gray hover:text-red-500 rounded-lg transition-colors"
-              >
-                Clear Date
-              </button>
-            </div>
-          )}
+          {panel}
         </div>,
         document.body
       )}

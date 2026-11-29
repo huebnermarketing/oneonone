@@ -95,7 +95,7 @@ export function EmployeePicker({
         ) : filtered.length === 0 ? (
           <p className="text-xs text-medium-gray text-center py-3" role="status">No matches for &quot;{query}&quot;</p>
         ) : (
-          <div className="grid gap-1.5">
+          <div className="grid grid-cols-1 gap-1.5">
             {filtered.map((emp) => {
               const selected = value === emp.id
               return (
@@ -106,7 +106,7 @@ export function EmployeePicker({
                   aria-pressed={selected}
                   onClick={() => onChange(emp.id)}
                   className={cn(
-                    'flex items-center gap-3 p-2.5 rounded-xl border text-left transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-dark-gray/30 dark:focus-visible:ring-white/30 disabled:cursor-not-allowed',
+                    'flex items-center gap-3 p-2.5 min-w-0 rounded-xl border text-left transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-dark-gray/30 dark:focus-visible:ring-white/30 disabled:cursor-not-allowed',
                     selected
                       ? 'border-dark-gray dark:border-white bg-dark-gray/5 dark:bg-white/5'
                       : 'border-off-white dark:border-medium-gray/20 hover:border-medium-gray dark:hover:border-medium-gray/40'
