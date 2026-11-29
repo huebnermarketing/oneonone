@@ -68,6 +68,9 @@ export const formatMeetingLong = (d: DateInput, tz: string) =>
 export const formatDayHeading = (d: DateInput, tz: string, style: 'long' | 'short' = 'long') =>
   fmt(d, tz, { weekday: style, month: style, day: 'numeric' })
 
+/** "November 2026" — month group headings */
+export const formatMonthYear = (d: DateInput, tz: string) => fmt(d, tz, { month: 'long', year: 'numeric' })
+
 /** "Feb 18" — compact chips */
 export const formatMonthDay = (d: DateInput, tz: string) => fmt(d, tz, { month: 'short', day: 'numeric' })
 
@@ -181,6 +184,7 @@ export function formattersFor(tz: string) {
     meetingLong: (d: DateInput) => formatMeetingLong(d, z),
     dayHeading: (d: DateInput, style?: 'long' | 'short') => formatDayHeading(d, z, style),
     monthDay: (d: DateInput) => formatMonthDay(d, z),
+    monthYear: (d: DateInput) => formatMonthYear(d, z),
     dateOnly: formatDateOnly,
     dateKey: (d: DateInput) => toDateKey(d, z),
     abbrev: (d: DateInput = new Date()) => timeZoneAbbrev(d, z),

@@ -572,7 +572,7 @@ export async function sendMeetingSkippedEmail(
       ${detailRow('Reason', reason)}
     `,
     ctaText: 'View Schedules',
-    ctaUrl: `${baseUrl()}/meetings?tab=recurring`,
+    ctaUrl: `${baseUrl()}/meetings?recur=yes`,
   })
   await sendEmail({ to: toEmail, subject: `Skipped - one-on-one with ${withName}, ${when}`, html })
 }
