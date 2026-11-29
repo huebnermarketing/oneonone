@@ -1,0 +1,19 @@
+/* Sign-in page moving calendar (decorative). Everything stops for prefers-reduced-motion. */
+@keyframes flow {
+  from { transform: translateY(0); }
+  to { transform: translateY(-50%); }
+}
+@keyframes rise {
+  from { opacity: 0; transform: translateY(18px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes blink {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.25; }
+}
+.column { animation: flow linear infinite; will-change: transform; }
+.rec { animation: blink 1.2s ease-in-out infinite; }
+.rise { animation: rise 0.8s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+@media (prefers-reduced-motion: reduce) {
+  .column, .rec, .rise { animation: none !important; }
+}
