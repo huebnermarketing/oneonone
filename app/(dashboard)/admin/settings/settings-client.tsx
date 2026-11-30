@@ -277,7 +277,7 @@ export function SettingsClient() {
         </div>
       )}
 
-      <div role="tablist" aria-label="Settings sections" className="flex gap-1 border-b border-off-white dark:border-medium-gray/20 overflow-x-auto">
+      <div role="tablist" aria-label="Settings sections" className="flex gap-1 overflow-x-auto overflow-y-hidden scrollbar-none shadow-[inset_0_-1px_0_#F5F5F7] dark:shadow-[inset_0_-1px_0_rgba(119,119,119,0.2)]">
         {TABS.map(({ id, label, icon: Icon }) => (
           <button
             key={id}
@@ -288,7 +288,7 @@ export function SettingsClient() {
             aria-controls={`settings-panel-${id}`}
             onClick={() => setTab(id)}
             className={cn(
-              '-mb-px flex items-center gap-2 px-4 py-3 text-sm font-medium whitespace-nowrap border-b-2 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange/50 rounded-t-lg',
+              'flex items-center gap-2 px-4 py-3 text-sm font-medium whitespace-nowrap border-b-2 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange/50 rounded-t-lg',
               tab === id ? 'border-orange text-dark-gray dark:text-white' : 'border-transparent text-medium-gray hover:text-dark-gray dark:hover:text-white'
             )}
           >

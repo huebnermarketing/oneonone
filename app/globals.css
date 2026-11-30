@@ -44,6 +44,15 @@ textarea.border-off-white {
 }
 
 @layer utilities {
+  /* Scrollable tab bars / chip rows: still swipe/scroll, but no scrollbar (Windows browsers draw one) */
+  .scrollbar-none {
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+  }
+  .scrollbar-none::-webkit-scrollbar {
+    display: none;
+  }
+
   .text-balance {
     text-wrap: balance;
   }
