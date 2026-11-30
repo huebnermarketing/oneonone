@@ -161,7 +161,7 @@ export function MeetingsClient(props: MeetingsClientProps) {
         )}
       >
         <div className="flex flex-wrap items-center justify-between gap-x-5 gap-y-1 px-4 sm:px-5 border-b border-off-white dark:border-medium-gray/20">
-          <div role="tablist" aria-label="Meetings" className="flex gap-5 sm:gap-7 overflow-x-auto">
+          <div role="tablist" aria-label="Meetings" className="-mb-px flex gap-5 sm:gap-7 overflow-x-auto overflow-y-hidden scrollbar-none">
             {TABS.map((t) => {
               const selected = t.key === tab
               const n = counts[t.key]
@@ -173,7 +173,7 @@ export function MeetingsClient(props: MeetingsClientProps) {
                   aria-selected={selected}
                   onClick={() => !selected && navigate({ tab: t.key, reason: undefined })}
                   className={cn(
-                    'inline-flex items-center gap-2 h-14 -mb-px border-b-2 text-sm whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:text-dark-gray',
+                    'inline-flex items-center gap-2 h-14 border-b-2 text-sm whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:text-dark-gray',
                     selected
                       ? 'border-orange font-semibold text-dark-gray dark:text-white'
                       : 'border-transparent font-medium text-medium-gray hover:text-dark-gray dark:hover:text-white'
