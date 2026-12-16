@@ -2,46 +2,54 @@ import { prisma } from './prisma'
 import { absenceLabel, absencesForMeetings, blockingAbsence, blocks, type DayAbsence } from './absences'
 import { cancelCalendarOccurrence } from './google-calendar'
 import * as notify from './notify'
+import { cancelMeeting, meetingWithParties } from './meeting-state'
 
 /**
  * Hourly Keka checks (called from /api/cron/meetings):
- *  - watchLeaveConflicts: booked meetings in the next LEAVE_WATCH_DAYS days where a participant is now on
- *    approved leave / holiday → the manager is alerted once (Meeting.leaveAlertedAt), cleared when it no
- *    longer applies (leave withdrawn, meeting moved).
+ *  - cancelMeetingsOnLeave: booked meetings in the next LEAVE_CANCEL_DAYS days where a participant is now
+ *    on approved leave / a holiday at the meeting's time (half-day leave only when it overlaps) are
+ *    cancelled by the system, removed from Google, and both people are emailed + notified in-app.
+ *    Pending leave is ignored. Keka unreachable = nothing is cancelled (absences are fail-soft).
  *  - recurringOccurrenceSkip: the cron asks before booking a recurring occurrence; on leave / holiday the
  *    occurrence is not booked, it is removed from the Google series, and both people are told.
+ * New bookings and reschedules onto leave are refused up front (assertNoConflict, lib/meeting-conflicts.ts).
  */
 
-export const LEAVE_WATCH_DAYS = 14
+export const LEAVE_CANCEL_DAYS = 60
+/** Shown as "Cancelled by" in the meeting's audit log */
+export const LEAVE_CANCEL_ACTOR = 'One-on-One (automatic leave check)'
 
 /** "Holiday" / "On leave" / "Half-day leave" — for messages. */
 export const reasonOf = (a: DayAbsence) => absenceLabel(a)
 
-export interface LeaveWatchResult {
-  checked: number
-  alerted: number
-  cleared: number
+/**
+ * Why the meeting was cancelled, phrased for one reader: "Asha is on leave that day",
+ * "you are on half-day leave at that time", "it's a public holiday for Asha".
+ */
+export function leaveReason(a: DayAbsence, name: string, isReader: boolean): string {
+  const who = isReader ? 'you' : name
+  const be = isReader ? 'are' : 'is'
+  if (a.kind === 'holiday') return `it's a public holiday for ${who}`
+  if (a.half) return `${who} ${be} on half-day leave at that time`
+  return `${who} ${be} on leave that day`
 }
 
-export async function watchLeaveConflicts(now = new Date()): Promise<LeaveWatchResult> {
-  const result: LeaveWatchResult = { checked: 0, alerted: 0, cleared: 0 }
+export interface LeaveWatchResult {
+  checked: number
+  cancelled: number
+  failed: number
+}
+
+export async function cancelMeetingsOnLeave(now = new Date()): Promise<LeaveWatchResult> {
+  const result: LeaveWatchResult = { checked: 0, cancelled: 0, failed: 0 }
   const meetings = await prisma.meeting.findMany({
     where: {
-      status: 'SCHEDULED',
-      meetingDate: { gte: now, lte: new Date(now.getTime() + LEAVE_WATCH_DAYS * 86_400_000) },
+      status: { in: ['SCHEDULED', 'PROPOSED'] },
+      meetingDate: { gte: now, lte: new Date(now.getTime() + LEAVE_CANCEL_DAYS * 86_400_000) },
       employee: { isActive: true },
       reporter: { isActive: true },
     },
-    select: {
-      id: true,
-      meetingDate: true,
-      durationMinutes: true,
-      employeeId: true,
-      reporterId: true,
-      leaveAlertedAt: true,
-      employee: { select: { id: true, name: true, email: true } },
-      reporter: { select: { id: true, name: true, email: true } },
-    },
+    ...meetingWithParties,
     orderBy: { meetingDate: 'asc' },
   })
   if (meetings.length === 0) return result
@@ -51,20 +59,26 @@ export async function watchLeaveConflicts(now = new Date()): Promise<LeaveWatchR
     result.checked++
     const a = absences[m.id]
     const away = blocks(a?.employee)
-      ? { personName: m.employee.name || 'Your team member', absence: a!.employee! }
+      ? { person: m.employee, absence: a!.employee! }
       : blocks(a?.reporter)
-        ? { personName: 'You', absence: a!.reporter! }
+        ? { person: m.reporter, absence: a!.reporter! }
         : null
+    if (!away) continue
 
-    if (away && !m.leaveAlertedAt) {
-      const marked = await prisma.meeting.updateMany({ where: { id: m.id, leaveAlertedAt: null }, data: { leaveAlertedAt: now } })
-      if (marked.count > 0) {
-        result.alerted++
-        await notify.leaveConflict({ meetingId: m.id, date: m.meetingDate, manager: m.reporter, personName: away.personName, reason: reasonOf(away.absence) })
-      }
-    } else if (!away && m.leaveAlertedAt) {
-      await prisma.meeting.update({ where: { id: m.id }, data: { leaveAlertedAt: null } })
-      result.cleared++
+    const name = away.person.name || (away.person.id === m.employeeId ? 'your team member' : 'your manager')
+    try {
+      await cancelMeeting(m, { id: away.person.id, name: LEAVE_CANCEL_ACTOR }, `${leaveReason(away.absence, name, false)} (Keka)`, { silent: true })
+      result.cancelled++
+      await notify.meetingCancelledForLeave({
+        meetingId: m.id,
+        date: m.meetingDate,
+        reporter: m.reporter,
+        employee: m.employee,
+        whyFor: (readerId) => leaveReason(away.absence, name, readerId === away.person.id),
+      })
+    } catch (err) {
+      result.failed++
+      console.error(`[leave-watch] could not cancel meeting ${m.id}:`, err instanceof Error ? err.message : err)
     }
   }
   return result

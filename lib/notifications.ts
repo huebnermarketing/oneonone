@@ -330,6 +330,17 @@ export async function notifyMeetingSkipped(userId: string, withName: string, rea
   })
 }
 
+/** The system cancelled a booked meeting because someone is on leave / a holiday (Keka). */
+export async function notifyMeetingCancelledForLeave(userId: string, withName: string, why: string, meetingDate: Date, meetingId: string) {
+  return createNotification({
+    userId,
+    type: 'MEETING_CANCELLED',
+    title: 'Meeting cancelled (on leave)',
+    message: `Your one-on-one with ${withName} on ${await whenFor(userId, meetingDate)} was cancelled automatically: ${why}.`,
+    link: `/meetings/${meetingId}`,
+  })
+}
+
 export async function notifyCalendarDeclined(managerId: string, employeeName: string, meetingDate: Date, meetingId: string) {
   return createNotification({
     userId: managerId,

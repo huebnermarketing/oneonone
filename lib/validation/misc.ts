@@ -42,3 +42,10 @@ export const recordingsInsightsQuery = z.object({
 export const testLoginSchema = z.object({
   role: z.enum(['EMPLOYEE', 'REPORTER', 'SUPER_ADMIN']),
 })
+
+/** Insights → Evaluation: date range (viewer's zone) + optional department */
+export const evaluationQuery = z
+  .object({ from: dateOnly, to: dateOnly, departmentId: uuid.optional() })
+  .refine((q) => q.from <= q.to, { message: 'From must be on or before To', path: ['to'] })
+
+export const evaluationScoreBody = z.object({ meetingIds: z.array(uuid).min(1).max(3) })

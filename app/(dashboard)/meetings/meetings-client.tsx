@@ -12,6 +12,7 @@ import { REASON_META, ACTION_REASONS, type ActionReason, type MeetingRowView, ty
 import type { MeetingFilters } from '@/lib/meeting-list'
 import type { MeetingAbsenceInfo } from '@/lib/absence-format'
 import { MeetingRows } from './meeting-rows'
+import { ExportMeetingsButton } from './export-meetings'
 
 interface Option {
   id: string
@@ -102,7 +103,7 @@ export function MeetingsClient(props: MeetingsClientProps) {
   if (!hasAny) {
     return (
       <div className="space-y-6">
-        <Header canSchedule={canSchedule} subtitle={subtitleFor(userRole)} />
+        <Header canSchedule={canSchedule} subtitle={subtitleFor(userRole)} filters={filters} />
         <div className="rounded-2xl bg-white dark:bg-charcoal border border-off-white dark:border-medium-gray/20 p-8 text-center">
           <Calendar className="w-12 h-12 text-light-gray mx-auto mb-3" aria-hidden="true" />
           <h2 className="text-lg font-semibold text-dark-gray dark:text-white mb-1">No meetings yet</h2>
@@ -128,7 +129,7 @@ export function MeetingsClient(props: MeetingsClientProps) {
   return (
     <div className="space-y-5 sm:space-y-6">
       <div className="space-y-4">
-        <Header canSchedule={canSchedule} subtitle={subtitleFor(userRole)} />
+        <Header canSchedule={canSchedule} subtitle={subtitleFor(userRole)} filters={filters} />
         {attention.length > 0 && (
           <div role="group" aria-label="Needs attention" className="flex flex-wrap items-center gap-2">
             {attention.map((a) => (
@@ -343,7 +344,7 @@ function subtitleFor(role: UserRole) {
   return 'Your one-on-ones with your manager'
 }
 
-function Header({ canSchedule, subtitle }: { canSchedule: boolean; subtitle: string }) {
+function Header({ canSchedule, subtitle, filters }: { canSchedule: boolean; subtitle: string; filters: MeetingFilters }) {
   return (
     <div className="flex flex-wrap items-center justify-between gap-4">
       <div className="min-w-0 flex-[1_1_240px]">
@@ -358,6 +359,7 @@ function Header({ canSchedule, subtitle }: { canSchedule: boolean; subtitle: str
           >
             Recurring schedules
           </Link>
+          <ExportMeetingsButton filters={filters} />
           <Link
             href="/meetings/new"
             className="inline-flex items-center gap-2 h-11 px-4 sm:px-5 rounded-xl bg-orange text-white text-sm font-semibold hover:bg-orange-hover transition-colors focus-visible:ring-2 focus-visible:ring-orange/50 focus-visible:ring-offset-2 focus-visible:outline-none"

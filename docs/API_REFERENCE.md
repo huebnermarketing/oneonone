@@ -30,6 +30,7 @@ All handlers live under `app/api/**/route.ts`, export `dynamic = 'force-dynamic'
 |---|---|---|---|---|---|
 | GET | `/api/meetings` | any | `?start&end` ISO | EMPLOYEE: own as employee; REPORTER: as employee or reporter; ADMIN: all | `Meeting[]` with employee/reporter `{id,name,email}` |
 | POST | `/api/meetings` | REPORTER, ADMIN | `{employeeId, meetingDate, meetingType, meetingLink}` | ZOOM requires link. Reporter = caller, or employee's manager when caller is ADMIN. 30-min conflict check → 409. Creates `PROPOSED`; proposal email + notif to employee, confirmation email to reporter; audit. No calendar event. | `Meeting` |
+| GET | `/api/meetings/export` | REPORTER, ADMIN | `?from*&to*` (YYYY-MM-DD) + page filters `q manager dept type recur` | Role-scoped meetings in range → .xlsx (status Done/Pending/In progress/Upcoming/Reschedule pending/Cancelled), max 1 year / 5000 rows; audit (EXPORT) | `.xlsx` |
 | PATCH | `/api/meetings/[id]` | `meeting.reporterId` or ADMIN | `{meetingDate, status:'SCHEDULED'\|'COMPLETED', meetingType, meetingLink}` | `CANCELLED` → 403 always. `COMPLETED` → 400 if `requireFormBeforeComplete` and form not submitted. Date change updates Google event. Audit; `notifyMeetingCompleted`. | `Meeting` |
 | DELETE | `/api/meetings/[id]` | ADMIN | — | Delete Google event, hard delete (FK error if todos exist) | `{success}` |
 | POST | `/api/meetings/[id]/accept` | receiver (employee if reporter/admin proposed; reporter if employee proposed) or ADMIN | — | `PROPOSED` + future only → `SCHEDULED`. Calendar event (single or 1-yr recurring series) on reporter's calendar if connected. Email + notif to proposer. Recurring: create next occurrence as `SCHEDULED`, advance schedule. Audit. | `Meeting` |
@@ -68,6 +69,15 @@ All handlers live under `app/api/**/route.ts`, export `dynamic = 'force-dynamic'
 | GET | `/api/recordings/search` | `?q*&departmentId&limit=20` | Up to 100 COMPLETED transcripts → `searchTranscripts` (gpt-4o-mini) |
 | POST | `/api/recordings/analyze` | `{question*, departmentId}` | Up to 100 meetings (form + recording) → inline GPT prompt → `{answer, topFindings, examples, recommendations, summary}` |
 | GET | `/api/recordings/insights` | `?departmentId&period=30` | Counts, per-dept quality/sentiment/themes, language + sentiment distribution, `generateOrganizationInsights` if ≥3 analysed |
+
+## Evaluation (ADMIN only) — Insights → Evaluation
+
+| Method | Path | Params | Effect |
+|---|---|---|---|
+| GET | `/api/evaluation` | `?from*&to*` (YYYY-MM-DD, viewer zone) `&departmentId` | Analysed recordings in range (max 500, newest first) with stored rubric evaluation; no transcripts |
+| POST | `/api/evaluation/score` | `{meetingIds: uuid[1..3]}` | Scores each recording on the rubric in parallel (`evaluateMeeting`), stores `MeetingRecording.evaluation`; short/silent recordings skipped; audit |
+| POST | `/api/evaluation/summary` | `{from*, to*, departmentId}` | AI company summary (themes, concerns, morale, risks, recommendations) from stored evaluations + AI summaries only |
+| GET | `/api/evaluation/transcripts` | `?from*&to*&departmentId` | One Markdown file of every transcript in range (people, scores, AI summary, speaker-labelled transcript) for a Claude Project; audit (EXPORT) |
 
 ## Recurring schedules
 

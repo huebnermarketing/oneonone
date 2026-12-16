@@ -230,7 +230,7 @@ interface MeetingLike {
 
 /**
  * Absence per meeting (either participant) for upcoming meetings — feeds the "On leave" / "Holiday" /
- * "Leave pending" chips and the cron's leave alerts. Past meetings and Keka-less setups get nothing.
+ * "Leave pending" chips and the cron's automatic leave cancellations (lib/leave-watch.ts). Past meetings and Keka-less setups get nothing.
  */
 export async function absencesForMeetings(meetings: MeetingLike[], now = new Date()): Promise<Record<string, MeetingAbsence>> {
   const out: Record<string, MeetingAbsence> = {}

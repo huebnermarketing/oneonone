@@ -3,6 +3,7 @@
 import { useState, useEffect, useCallback } from 'react'
 import Link from 'next/link'
 import { 
+  ClipboardCheck,
   Search, 
   TrendingUp, 
   AlertTriangle, 
@@ -25,6 +26,8 @@ import {
   ThumbsDown,
   Zap
 } from 'lucide-react'
+import { DatePicker } from '@/components/ui/date-picker'
+import { EvaluationTab } from './evaluation-tab'
 import { useFormat } from '@/components/providers/timezone-provider'
 import { useToast } from '@/components/ui/toast'
 
@@ -132,7 +135,10 @@ export function InsightsClient({ departments, isSuperAdmin }: InsightsClientProp
   const [searching, setSearching] = useState(false)
   const [selectedDepartment, setSelectedDepartment] = useState('')
   const [period, setPeriod] = useState('30')
-  const [activeTab, setActiveTab] = useState<'ask' | 'overview' | 'search' | 'departments'>('ask')
+  const [activeTab, setActiveTab] = useState<'ask' | 'overview' | 'search' | 'departments' | 'evaluation'>('ask')
+  // Evaluation tab: its own date range (in the filter bar, where the period select is on other tabs)
+  const [evalFrom, setEvalFrom] = useState(() => f.dateKey(new Date(Date.now() - 30 * 86_400_000)))
+  const [evalTo, setEvalTo] = useState(() => f.dateKey(new Date()))
   
   // AI Query state
   const [aiQuestion, setAiQuestion] = useState('')
@@ -242,7 +248,7 @@ export function InsightsClient({ departments, isSuperAdmin }: InsightsClientProp
   return (
     <div className="space-y-6">
       {/* Filters */}
-      <div className="flex flex-col sm:flex-row gap-4">
+      <div className="flex flex-col sm:flex-row sm:items-end gap-4">
         {isSuperAdmin && (
           <div className="relative">
             <select
@@ -265,23 +271,30 @@ export function InsightsClient({ departments, isSuperAdmin }: InsightsClientProp
           </div>
         )}
 
-        <div className="relative">
-          <select
-            value={period}
-            onChange={(e) => setPeriod(e.target.value)}
-            className="appearance-none w-full sm:w-44 px-4 py-3.5 pr-10 rounded-xl border border-off-white dark:border-medium-gray/20 bg-off-white dark:bg-charcoal text-dark-gray dark:text-white focus:outline-none focus:ring-2 focus:ring-dark-gray/20 dark:focus:ring-white/20 cursor-pointer"
-          >
-            <option value="7">Last 7 days</option>
-            <option value="30">Last 30 days</option>
-            <option value="90">Last 90 days</option>
-            <option value="365">Last year</option>
-          </select>
-          <div className="absolute right-4 top-1/2 -translate-y-1/2 pointer-events-none">
-            <svg className="w-4 h-4 text-medium-gray" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
-            </svg>
+        {activeTab === 'evaluation' ? (
+          <div className="grid grid-cols-2 gap-3 sm:w-[420px]">
+            <DatePicker label="From" value={evalFrom} onChange={setEvalFrom} max={evalTo || undefined} />
+            <DatePicker label="To" value={evalTo} onChange={setEvalTo} min={evalFrom || undefined} />
           </div>
-        </div>
+        ) : (
+          <div className="relative">
+            <select
+              value={period}
+              onChange={(e) => setPeriod(e.target.value)}
+              className="appearance-none w-full sm:w-44 px-4 py-3.5 pr-10 rounded-xl border border-off-white dark:border-medium-gray/20 bg-off-white dark:bg-charcoal text-dark-gray dark:text-white focus:outline-none focus:ring-2 focus:ring-dark-gray/20 dark:focus:ring-white/20 cursor-pointer"
+            >
+              <option value="7">Last 7 days</option>
+              <option value="30">Last 30 days</option>
+              <option value="90">Last 90 days</option>
+              <option value="365">Last year</option>
+            </select>
+            <div className="absolute right-4 top-1/2 -translate-y-1/2 pointer-events-none">
+              <svg className="w-4 h-4 text-medium-gray" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
+              </svg>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Tabs */}
@@ -339,6 +352,22 @@ export function InsightsClient({ departments, isSuperAdmin }: InsightsClientProp
             }`}
           >
             Departments
+          </button>
+        )}
+        {isSuperAdmin && (
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'evaluation'}
+            onClick={() => setActiveTab('evaluation')}
+            className={`flex items-center gap-2 px-4 py-2.5 text-sm font-medium rounded-lg transition-colors ${
+              activeTab === 'evaluation'
+                ? 'bg-white dark:bg-charcoal text-dark-gray dark:text-white shadow-sm'
+                : 'text-medium-gray hover:text-dark-gray dark:hover:text-white'
+            }`}
+          >
+            <ClipboardCheck className="w-4 h-4" />
+            Evaluation
           </button>
         )}
       </div>
@@ -985,6 +1014,8 @@ export function InsightsClient({ departments, isSuperAdmin }: InsightsClientProp
         </div>
       )}
 
+
+      {activeTab === 'evaluation' && isSuperAdmin && <EvaluationTab from={evalFrom} to={evalTo} departmentId={selectedDepartment} />}
 
       {/* Loading State */}
       {loading && (activeTab === 'overview' || activeTab === 'departments') && (

@@ -212,6 +212,9 @@ model MeetingRecording {
   sentiment      Json?
   qualityScore   Int?
   qualityDetails Json?
+  /// Admin evaluation (Insights → Evaluation): rubric scores, flag, notes (lib/recording-evaluation.ts). Cleared when the transcript changes.
+  evaluation     Json?
+  evaluatedAt    DateTime?
   status         RecordingStatus @default(UPLOADING)
   errorMessage   String?
   recordedAt     DateTime?
