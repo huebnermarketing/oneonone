@@ -86,6 +86,12 @@ Required if you use a cron job to generate recurring meetings and send reminders
 
 ---
 
+## Optional: Claude connector
+
+| Variable | Description | Example |
+|---|---|---|
+| `MCP_REDIRECT_URIS` | Extra exact OAuth redirect URIs the connector accepts, comma-separated (Claude's own callback and loopback are always allowed). See `docs/CLAUDE_CONNECTOR.md`. | `https://example.com/cb` |
+
 ## Encryption (API keys saved in Admin → Settings)
 
 Secrets entered in Admin → Settings (`openaiApiKey`, `awsAccessKeyId`, `awsSecretKey`) are stored AES-256-GCM encrypted. The key is derived (HKDF-SHA256) from:
