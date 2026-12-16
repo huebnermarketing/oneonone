@@ -80,8 +80,8 @@ export async function cancelMeeting(
   meeting: MeetingWithParties,
   actor: { id: string; name?: string | null },
   reason?: string,
-  /** People not to notify (e.g. someone who has left the company) */
-  opts: { excludeUserIds?: string[] } = {}
+  /** People not to notify (e.g. someone who has left the company); silent = the caller sends its own notices */
+  opts: { excludeUserIds?: string[]; silent?: boolean } = {}
 ) {
   assertTransition(meeting.status, 'CANCELLED')
 
@@ -107,6 +107,8 @@ export async function cancelMeeting(
       console.error('[meeting-state] cancelCalendarOccurrence failed', e)
     )
   }
+
+  if (opts.silent) return updated
 
   // Notify everyone who is not the actor (admin cancelling → both parties hear about it)
   const actorName = actor.name || 'An administrator'

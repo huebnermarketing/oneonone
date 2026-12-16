@@ -583,6 +583,34 @@ export async function sendMeetingSkippedEmail(
   await sendEmail({ to: toEmail, subject: `Skipped - one-on-one with ${withName}, ${when}`, html })
 }
 
+/** To each participant: the system cancelled a booked meeting because someone is on leave / a holiday (Keka). */
+export async function sendMeetingCancelledForLeaveEmail(
+  toEmail: string,
+  toName: string | null,
+  withName: string,
+  /** "Asha is on leave that day" / "you are on leave that day" / "it's a public holiday for Asha" */
+  why: string,
+  meetingDate: Date
+) {
+  const name = toName || 'there'
+  const when = whenFor(meetingDate, await recipientTimeZone(toEmail))
+  const html = emailLayout({
+    preheader: `Your one-on-one with ${esc(withName)} on ${when} was cancelled automatically (${esc(why)})`,
+    heading: 'Meeting cancelled automatically',
+    body: `
+      <p style="margin:0 0 16px;">Hi ${esc(name)},</p>
+      <p style="margin:0 0 20px;">The system cancelled your one-on-one with <strong>${esc(withName)}</strong> on ${when} because ${esc(why)} (from Keka). It has been removed from Google Calendar. Schedule a new time when it suits you both.</p>
+      ${detailRow('With', withName)}
+      ${detailRow('Was on', when)}
+      ${detailRow('Cancelled because', why.charAt(0).toUpperCase() + why.slice(1))}
+      ${detailRow('Cancelled by', 'One-on-One (automatic leave check)')}
+    `,
+    ctaText: 'Open Meetings',
+    ctaUrl: `${baseUrl()}/meetings`,
+  })
+  await sendEmail({ to: toEmail, subject: `Cancelled (on leave) - one-on-one with ${withName}, ${when}`, html })
+}
+
 /** To the manager: the employee declined the meeting in Google Calendar. */
 export async function sendCalendarDeclinedEmail(
   managerEmail: string,

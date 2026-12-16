@@ -9,7 +9,7 @@ import { DEFAULT_TIMEZONE } from '@/lib/constants'
 import { recoverStaleJobs } from '@/lib/recording-pipeline'
 import { kekaSyncDue, runKekaSync } from '@/lib/keka-sync'
 import { runRetention, type RetentionResult } from '@/lib/retention'
-import { recurringOccurrenceSkip, watchLeaveConflicts, type LeaveWatchResult } from '@/lib/leave-watch'
+import { cancelMeetingsOnLeave, recurringOccurrenceSkip, type LeaveWatchResult } from '@/lib/leave-watch'
 
 export const dynamic = 'force-dynamic'
 
@@ -44,7 +44,7 @@ export async function POST(request: NextRequest) {
       proposalsConfirmed: 0,
       calendarRsvp: null as null | RsvpWatchResult,
       recurringSkippedForLeave: 0,
-      leaveAlerts: null as null | LeaveWatchResult,
+      leaveCancellations: null as null | LeaveWatchResult,
       errors: [] as string[],
     }
 
@@ -67,11 +67,12 @@ export async function POST(request: NextRequest) {
       results.errors.push(`calendar rsvp: ${err instanceof Error ? err.message : String(err)}`)
     }
 
-    // 1c. Keka: booked meetings in the next 2 weeks that now fall on leave / a holiday → tell the manager
+    // 1c. Keka: booked meetings in the next 60 days that now fall on approved leave / a holiday → cancelled
+    //     by the system, both people emailed (lib/leave-watch.ts)
     try {
-      results.leaveAlerts = await watchLeaveConflicts()
+      results.leaveCancellations = await cancelMeetingsOnLeave()
     } catch (err) {
-      results.errors.push(`leave alerts: ${err instanceof Error ? err.message : String(err)}`)
+      results.errors.push(`leave cancellations: ${err instanceof Error ? err.message : String(err)}`)
     }
 
     // 2. Send meeting reminders

@@ -1,7 +1,14 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import { prismaMock } from '../helpers/prisma-mock'
 import { ids } from '../helpers/fixtures'
-import { assertNoConflict, overlaps } from '@/lib/meeting-conflicts'
+
+vi.mock('@/lib/absences', async (orig) => {
+  const real = await orig<typeof import('@/lib/absences')>()
+  return { ...real, blockingAbsence: vi.fn(async () => null) }
+})
+
+import { assertNoConflict, leaveBlockedMessage, overlaps } from '@/lib/meeting-conflicts'
+import { blockingAbsence } from '@/lib/absences'
 
 const at = new Date('2026-11-02T10:00:00.000Z')
 const min = (n: number) => new Date(at.getTime() + n * 60_000)
@@ -61,5 +68,28 @@ describe('assertNoConflict', () => {
       status: 409,
       message: expect.stringContaining('Reporter already has a meeting with Someone'),
     })
+  })
+})
+
+describe('leave (Keka) refuses a time', () => {
+  it('refuses with a 409 naming who is away', async () => {
+    prismaMock.meeting.findMany.mockResolvedValue([])
+    vi.mocked(blockingAbsence).mockResolvedValue({ who: 'employee', absence: { date: '2026-11-02', kind: 'leave' } })
+    prismaMock.user.findUnique.mockResolvedValue({ name: 'Asha' })
+    await expect(assertNoConflict(ids.employee, ids.reporter, at, { durationMinutes: 15 })).rejects.toMatchObject({
+      status: 409,
+      message: 'Asha is on leave that day (Keka). Please pick another day.',
+    })
+    expect(vi.mocked(blockingAbsence).mock.calls[0]).toEqual([ids.reporter, ids.employee, at, 15])
+  })
+
+  it('passes when nobody is away (pending leave never blocks: blockingAbsence ignores it)', async () => {
+    prismaMock.meeting.findMany.mockResolvedValue([])
+    await expect(assertNoConflict(ids.employee, ids.reporter, at, { durationMinutes: 15 })).resolves.toBeUndefined()
+  })
+
+  it('messages for holiday and half-day', () => {
+    expect(leaveBlockedMessage('Ravi', { date: 'd', kind: 'holiday' })).toBe("It's a public holiday for Ravi that day (Keka). Please pick another day.")
+    expect(leaveBlockedMessage('Asha', { date: 'd', kind: 'leave', half: 'SECOND' })).toBe('Asha is on half-day leave at that time (Keka). Please pick another time.')
   })
 })

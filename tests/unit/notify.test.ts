@@ -4,7 +4,7 @@ vi.mock('@/lib/notifications', () => {
   const fns = [
     'createNotification', 'notifyFormReminder', 'notifyFormSubmitted', 'notifyMeetingAccepted', 'notifyMeetingCancelled',
     'notifyMeetingCompleted', 'notifyMeetingProposed', 'notifyMeetingReminder', 'notifyMeetingSuggested',
-    'notifyRecordingReady', 'notifyTodoAssigned', 'notifyMeetingBooked', 'notifyCalendarDeclined',
+    'notifyRecordingReady', 'notifyTodoAssigned', 'notifyMeetingBooked', 'notifyCalendarDeclined', 'notifyMeetingCancelledForLeave',
   ]
   return Object.fromEntries(fns.map((name) => [name, vi.fn(async () => undefined)]))
 })
@@ -44,6 +44,16 @@ describe('fanOut', () => {
 })
 
 describe('meeting events', () => {
+  it('meetingCancelledForLeave: both people get email + in-app, each with the reason phrased for them', async () => {
+    const whyFor = (id: string) => (id === 'e1' ? 'you are on leave that day' : 'Emp is on leave that day')
+    const res = await notify.meetingCancelledForLeave({ meetingId: 'm1', date, reporter, employee, whyFor })
+    expect(res.ok).toBe(true)
+    expect(email.sendMeetingCancelledForLeaveEmail).toHaveBeenCalledWith('rep@example.com', 'Rep', 'Emp', 'Emp is on leave that day', date)
+    expect(email.sendMeetingCancelledForLeaveEmail).toHaveBeenCalledWith('emp@example.com', 'Emp', 'Rep', 'you are on leave that day', date)
+    expect(inApp.notifyMeetingCancelledForLeave).toHaveBeenCalledWith('r1', 'Emp', 'Emp is on leave that day', date, 'm1')
+    expect(inApp.notifyMeetingCancelledForLeave).toHaveBeenCalledWith('e1', 'Rep', 'you are on leave that day', date, 'm1')
+  })
+
   it('meetingProposed: email + in-app to employee, receipt to reporter only when asked', async () => {
     await notify.meetingProposed({ meetingId: 'm1', date, employee, reporter })
     expect(email.sendMeetingProposalEmail).toHaveBeenCalledWith('emp@example.com', 'Emp', 'Rep', date, 'm1', undefined)
