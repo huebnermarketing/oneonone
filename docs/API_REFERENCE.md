@@ -70,6 +70,19 @@ All handlers live under `app/api/**/route.ts`, export `dynamic = 'force-dynamic'
 | POST | `/api/recordings/analyze` | `{question*, departmentId}` | Up to 100 meetings (form + recording) → inline GPT prompt → `{answer, topFindings, examples, recommendations, summary}` |
 | GET | `/api/recordings/insights` | `?departmentId&period=30` | Counts, per-dept quality/sentiment/themes, language + sentiment distribution, `generateOrganizationInsights` if ≥3 analysed |
 
+## Claude connector (MCP + OAuth) — see `docs/CLAUDE_CONNECTOR.md`
+
+| Method | Path | Auth | Effect |
+|---|---|---|---|
+| POST | `/api/mcp` | Bearer (OAuth, active SUPER_ADMIN) | JSON-RPC: initialize, ping, tools/list, tools/call (read-only tools); 401 + `WWW-Authenticate` with resource metadata when missing/invalid |
+| GET | `/.well-known/oauth-protected-resource` | public | Resource metadata (rewritten to `/api/oauth/metadata/protected-resource`) |
+| GET | `/.well-known/oauth-authorization-server` | public | Authorization server metadata |
+| POST | `/api/oauth/register` | public | Dynamic client registration; redirect URIs limited to Claude callbacks, loopback, `MCP_REDIRECT_URIS` |
+| GET | `/oauth/authorize` | session | Consent page (signed out → sign-in → back) |
+| POST | `/api/oauth/authorize` | session + HMAC form token | Allow → code (5 min, single use) to the redirect URI; Deny → `access_denied` |
+| POST | `/api/oauth/token` | public (PKCE) | `authorization_code` / `refresh_token` (rotating) grants |
+| POST | `/api/oauth/revoke` | public | Revoke an access or refresh token |
+
 ## Evaluation (ADMIN only) — Insights → Evaluation
 
 | Method | Path | Params | Effect |

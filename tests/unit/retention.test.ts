@@ -19,7 +19,11 @@ describe('retention', () => {
     prismaMock.auditLog.deleteMany.mockResolvedValue({ count: 5 })
     prismaMock.recordingJob.deleteMany.mockResolvedValue({ count: 2 })
     prismaMock.session.deleteMany.mockResolvedValue({ count: 7 })
-    expect(await runRetention(now)).toEqual({ notifications: 4, auditLogs: 5, recordingJobs: 2, sessions: 7 })
+    prismaMock.mcpAuthCode.deleteMany.mockResolvedValue({ count: 2 })
+    prismaMock.mcpToken.deleteMany.mockResolvedValue({ count: 1 })
+    expect(await runRetention(now)).toEqual({ notifications: 4, auditLogs: 5, recordingJobs: 2, sessions: 7, mcpGrants: 3 })
+    expect(prismaMock.mcpAuthCode.deleteMany.mock.calls[0][0].where).toEqual({ expiresAt: { lt: daysAgo(1) } })
+    expect(prismaMock.mcpToken.deleteMany.mock.calls[0][0].where).toEqual({ OR: [{ refreshExpiresAt: { lt: daysAgo(1) } }, { revokedAt: { lt: daysAgo(30) } }] })
 
     const n = prismaMock.notification.deleteMany.mock.calls.map((c) => c[0].where)
     expect(n).toEqual([
