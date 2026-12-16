@@ -119,3 +119,8 @@ export const leaveDaysQuery = z
   })
   .refine((q) => !!q.employeeId !== !!q.meetingId, { message: 'Pass employeeId or meetingId' })
   .refine((q) => q.from <= q.to && (Date.parse(q.to) - Date.parse(q.from)) / 86_400_000 <= 62, { message: 'Range must be 0–62 days' })
+
+/** GET /api/meetings/export — date range in the viewer's zone; the page's filters are read by parseFilters */
+export const meetingExportQuery = z
+  .object({ from: dateOnly, to: dateOnly })
+  .refine((q) => q.from <= q.to, { message: 'From must be on or before To', path: ['to'] })

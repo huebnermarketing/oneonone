@@ -242,6 +242,8 @@ export async function runJob(jobId: string): Promise<void> {
           data: {
             transcript: t.text.trim() || '(No speech detected)',
             speakerTurns: Prisma.DbNull,
+            evaluation: Prisma.DbNull,
+            evaluatedAt: null,
             language: t.language,
             duration: durationSeconds,
             ...SILENT_ANALYSIS,
@@ -257,7 +259,7 @@ export async function runJob(jobId: string): Promise<void> {
       await prisma.meetingRecording.update({
         where: { meetingId },
         // a new transcript invalidates old speaker labels (ANALYZE labels it again)
-        data: { transcript: t.text, language: t.language, duration: durationSeconds, speakerTurns: Prisma.DbNull },
+        data: { transcript: t.text, language: t.language, duration: durationSeconds, speakerTurns: Prisma.DbNull, evaluation: Prisma.DbNull, evaluatedAt: null },
       })
       stage = 'ANALYZE'
     }
@@ -283,6 +285,9 @@ export async function runJob(jobId: string): Promise<void> {
           qualityScore: a.qualityScore,
           qualityDetails: a.qualityDetails,
           speakerTurns: turns ? (turns as unknown as Prisma.InputJsonValue) : Prisma.DbNull,
+          // a new analysis (e.g. reprocess) makes an old admin evaluation stale
+          evaluation: Prisma.DbNull,
+          evaluatedAt: null,
           status: 'COMPLETED',
           errorMessage: null,
           processedAt: new Date(),

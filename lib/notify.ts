@@ -13,6 +13,7 @@ import {
   sendCalendarDeclinedEmail,
   sendLeaveConflictEmail,
   sendMeetingSkippedEmail,
+  sendMeetingCancelledForLeaveEmail,
   sendMeetingAcceptedEmail,
   sendMeetingBookedEmail,
   sendMeetingCancelledEmail,
@@ -34,6 +35,7 @@ import {
   notifyCalendarDeclined,
   notifyLeaveConflict,
   notifyMeetingSkipped,
+  notifyMeetingCancelledForLeave,
   notifyMeetingAccepted,
   notifyMeetingBooked,
   notifyMeetingCancelled,
@@ -129,6 +131,28 @@ export function leaveConflict(args: { meetingId: string; date: Date; manager: Pa
   return fanOut('leaveConflict', meetingId, [
     ['email', () => sendLeaveConflictEmail(manager.email, manager.name, personName, reason, date, meetingId)],
     ['in-app', () => notifyLeaveConflict(manager.id, personName, reason, date, meetingId)],
+  ])
+}
+
+/**
+ * The leave check cancelled a booked meeting (lib/leave-watch.ts); tell both participants, each with the
+ * reason phrased for them ("you are on leave" vs "Asha is on leave").
+ */
+export function meetingCancelledForLeave(args: {
+  meetingId: string
+  date: Date
+  reporter: Party
+  employee: Party
+  /** Reason as seen by each participant */
+  whyFor: (recipientId: string) => string
+}): Promise<NotifyResult> {
+  const { meetingId, date, reporter, employee, whyFor } = args
+  const withName = (p: Party, fallback: string) => displayName(p.name, fallback)
+  return fanOut('meetingCancelledForLeave', meetingId, [
+    ['email:reporter', () => sendMeetingCancelledForLeaveEmail(reporter.email, reporter.name, withName(employee, 'your team member'), whyFor(reporter.id), date)],
+    ['in-app:reporter', () => notifyMeetingCancelledForLeave(reporter.id, withName(employee, 'your team member'), whyFor(reporter.id), date, meetingId)],
+    ['email:employee', () => sendMeetingCancelledForLeaveEmail(employee.email, employee.name, withName(reporter, 'your manager'), whyFor(employee.id), date)],
+    ['in-app:employee', () => notifyMeetingCancelledForLeave(employee.id, withName(reporter, 'your manager'), whyFor(employee.id), date, meetingId)],
   ])
 }
 
