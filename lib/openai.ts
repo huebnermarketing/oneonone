@@ -79,7 +79,7 @@ const WHISPER_SUPPORTED_LANGUAGES = [
 ]
 
 /** Resolve ffmpeg: bundled ffmpeg-static first (reliable in production), then system PATH. */
-async function resolveFfmpegPath(): Promise<string | null> {
+export async function resolveFfmpegPath(): Promise<string | null> {
   const fs = await import('fs')
 
   try {
