@@ -124,3 +124,11 @@ export const leaveDaysQuery = z
 export const meetingExportQuery = z
   .object({ from: dateOnly, to: dateOnly })
   .refine((q) => q.from <= q.to, { message: 'From must be on or before To', path: ['to'] })
+
+/** Upload a recording file: start */
+export const recordingImportStartBody = z.object({ fileName: z.string().trim().min(1).max(255), size: z.number().int().positive() })
+/** Upload a recording file: all chunks sent */
+export const recordingImportCompleteBody = z.object({ language: z.string().trim().max(10).optional() })
+export const recordingChunkQuery = z.object({ index: z.coerce.number().int().min(0).max(1000) })
+/** Manual transcript */
+export const manualTranscriptBody = z.object({ text: z.string().max(400_000), language: z.string().trim().max(10).optional() })

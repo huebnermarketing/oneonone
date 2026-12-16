@@ -1,11 +1,12 @@
 'use client'
 
-import { useState, useRef, useEffect, useCallback } from 'react'
+import { useState, useRef, useEffect, useCallback, useSyncExternalStore } from 'react'
 import { useRouter } from 'next/navigation'
 import {
   Mic,
   MicOff,
   Square,
+  MonitorSpeaker,
   Loader2,
   CheckCircle2,
   AlertCircle,
@@ -28,10 +29,15 @@ import { useRecordingHost } from '@/components/recording/recording-context'
 import { AudioPlayer } from '@/components/ui/audio-player'
 import { RecordingTimeline } from '@/components/recording/recording-timeline'
 import { createMicMeter, silentFor, type MicMeter } from '@/components/recording/mic-meter'
+import { CallAudioError, canCaptureCallAudio, captureCallAudio, mixStreams, type CallCapture, type Mix } from '@/components/recording/call-audio'
+import { AddRecordingActions } from './add-recording'
 
 // ---------------------------------------------------------------------------
 // Types & Constants
 // ---------------------------------------------------------------------------
+
+const CALL_AUDIO_KEY = 'ami-recorder-include-call'
+const noopSubscribe = () => () => {}
 
 export interface MeetingRecorderProps {
   meetingId: string
@@ -134,6 +140,21 @@ export function MeetingRecorder({
   const [micBlocked, setMicBlocked] = useState(false)
   const [micPermGranted, setMicPermGranted] = useState(false)
   const [micRetryCount, setMicRetryCount] = useState(0)
+  /** Remote call (Meet / Zoom in a tab): mix the shared tab's audio with the mic. Remembered per browser. */
+  const [includeCall, setIncludeCall] = useState(() => {
+    try {
+      return typeof window !== 'undefined' && localStorage.getItem(CALL_AUDIO_KEY) === '1'
+    } catch {
+      return false
+    }
+  })
+  const callSupported = useSyncExternalStore(noopSubscribe, canCaptureCallAudio, () => false)
+  const callRef = useRef<CallCapture | null>(null)
+  const mixRef = useRef<Mix | null>(null)
+  /** Call audio stopped being shared mid-recording (mic carries on) */
+  const [callLost, setCallLost] = useState(false)
+  const [callActive, setCallActive] = useState(false)
+  const [micLabel, setMicLabel] = useState('')
 
   // Chunk upload state
   const [chunksUploaded, setChunksUploaded] = useState(0)
@@ -247,6 +268,8 @@ export function MeetingRecorder({
       if (chunkUploadIntervalRef.current) clearInterval(chunkUploadIntervalRef.current)
       if (streamRef.current) streamRef.current.getTracks().forEach((t) => t.stop())
       meterRef.current?.stop()
+      mixRef.current?.stop()
+      callRef.current?.stop()
     }
   }, [])
 
@@ -338,6 +361,21 @@ export function MeetingRecorder({
   }, [meetingId])
 
   // --- recording controls ---
+  const releaseCall = () => {
+    mixRef.current?.stop()
+    mixRef.current = null
+    callRef.current?.stop()
+    callRef.current = null
+    setCallActive(false)
+  }
+
+  const toggleIncludeCall = (on: boolean) => {
+    setIncludeCall(on)
+    try {
+      localStorage.setItem(CALL_AUDIO_KEY, on ? '1' : '0')
+    } catch {}
+  }
+
   const startRecording = async () => {
     try {
       setSubmitError(null)
@@ -399,6 +437,25 @@ export function MeetingRecorder({
         throw new Error(micErr.message || 'Could not access microphone. Please check your browser settings.')
       }
       streamRef.current = stream
+      setMicLabel(stream.getAudioTracks()[0]?.label ?? '')
+
+      // Remote call: share the meeting tab's audio and mix it with the mic (components/recording/call-audio.ts)
+      let recordStream = stream
+      setCallLost(false)
+      if (includeCall && callSupported) {
+        try {
+          const call = await captureCallAudio()
+          callRef.current = call
+          mixRef.current = mixStreams([stream, call.stream])
+          recordStream = mixRef.current.stream
+          setCallActive(true)
+          call.onEnded(() => setCallLost(true))
+        } catch (err) {
+          stream.getTracks().forEach((t) => t.stop())
+          releaseCall()
+          throw err instanceof CallAudioError ? err : new Error('Could not include the call audio.')
+        }
+      }
 
       // 2. Start the server session once (creates DB record, returns S3 prefix); later parts reuse it
       //    and keep counting chunk sequence numbers, so each part is a range of the same session
@@ -411,6 +468,7 @@ export function MeetingRecorder({
         if (!sessionRes.ok) {
           const body = await sessionRes.json().catch(() => ({}))
           stream.getTracks().forEach((t) => t.stop())
+          releaseCall()
           throw new Error(body.detail || body.error || 'Failed to start recording session')
         }
         const { sessionKey } = await sessionRes.json()
@@ -423,7 +481,7 @@ export function MeetingRecorder({
 
       // 3. Start MediaRecorder (a new WebM stream per part)
       chunksRef.current = []
-      const recorder = new MediaRecorder(stream, { mimeType: 'audio/webm;codecs=opus' })
+      const recorder = new MediaRecorder(recordStream, { mimeType: 'audio/webm;codecs=opus' })
       recorder.ondataavailable = (e) => {
         if (e.data.size > 0) chunksRef.current.push(e.data)
       }
@@ -432,7 +490,7 @@ export function MeetingRecorder({
 
       // Live mic level for the timeline (display only; the recording itself is untouched)
       meterRef.current?.stop()
-      meterRef.current = createMicMeter(stream)
+      meterRef.current = createMicMeter(recordStream)
       setMeter(meterRef.current)
       setLiveLevels([])
 
@@ -501,6 +559,8 @@ export function MeetingRecorder({
     if (timerRef.current) clearInterval(timerRef.current)
     if (streamRef.current) streamRef.current.getTracks().forEach((t) => t.stop())
     if (chunkUploadIntervalRef.current) clearInterval(chunkUploadIntervalRef.current)
+    releaseCall()
+    setCallLost(false)
     meterRef.current?.stop()
     meterRef.current = null
     setMeter(null)
@@ -961,6 +1021,16 @@ export function MeetingRecorder({
             paused={isPaused}
           />
 
+          {callLost && (
+            <div role="alert" className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/20 flex items-center gap-2">
+              <AlertCircle className="w-4 h-4 text-amber-600 flex-shrink-0" />
+              <p className="text-sm text-amber-700 dark:text-amber-300">
+                Call audio stopped being shared, so only your microphone is being recorded now. To get the other person back, stop this part and
+                start a new one with the meeting tab shared.
+              </p>
+            </div>
+          )}
+
           {!isPaused && meter && silentFor(liveLevels) && (
             <div role="alert" className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/20 flex items-center gap-2">
               <MicOff className="w-4 h-4 text-amber-600 flex-shrink-0" />
@@ -990,12 +1060,20 @@ export function MeetingRecorder({
               )}
               {chunkError && <span className="text-yellow-600">· Backup warning: {chunkError} (will retry)</span>}
             </span>
-            {meter?.label && (
-              <span className="inline-flex items-center gap-1.5 min-w-0">
-                <Mic className="w-3.5 h-3.5 flex-shrink-0" />
-                <span className="truncate max-w-[260px]">{meter.label}</span>
-              </span>
-            )}
+            <span className="inline-flex items-center gap-3 min-w-0">
+              {callActive && (
+                <span className={`inline-flex items-center gap-1.5 ${callLost ? 'text-amber-600' : 'text-green-700 dark:text-green-400'}`}>
+                  <MonitorSpeaker className="w-3.5 h-3.5 flex-shrink-0" />
+                  {callLost ? 'Call audio stopped' : 'Call audio included'}
+                </span>
+              )}
+              {micLabel && (
+                <span className="inline-flex items-center gap-1.5 min-w-0">
+                  <Mic className="w-3.5 h-3.5 flex-shrink-0" />
+                  <span className="truncate max-w-[260px]">{micLabel}</span>
+                </span>
+              )}
+            </span>
           </div>
         </div>
       )}
@@ -1124,6 +1202,35 @@ export function MeetingRecorder({
             </div>
             <MicPicker value={selectedMic} onChange={setSelectedMic} />
           </div>
+          {/* Remote call: record the other person too (shared Meet / Zoom tab audio) */}
+          <div className="max-w-xl mx-auto text-left rounded-xl border border-off-white dark:border-medium-gray/20 px-4 py-3">
+            {callSupported ? (
+              <label className="flex items-start gap-3 cursor-pointer">
+                <input
+                  type="checkbox"
+                  role="switch"
+                  checked={includeCall}
+                  onChange={(e) => toggleIncludeCall(e.target.checked)}
+                  className="mt-0.5 w-4 h-4 rounded accent-orange"
+                />
+                <span>
+                  <span className="flex items-center gap-1.5 text-sm font-medium text-dark-gray dark:text-white">
+                    <MonitorSpeaker className="w-4 h-4" aria-hidden="true" />
+                    Include call audio (remote meeting)
+                  </span>
+                  <span className="block mt-0.5 text-xs text-medium-gray">
+                    For Google Meet or Zoom in a browser tab. When you press Start, pick the meeting&apos;s tab and keep &ldquo;Also share tab
+                    audio&rdquo; ticked. Works in Chrome and Edge; headphones give the cleanest recording.
+                  </span>
+                </span>
+              </label>
+            ) : (
+              <p className="flex items-start gap-2 text-xs text-medium-gray">
+                <MonitorSpeaker className="w-4 h-4 flex-none" aria-hidden="true" />
+                Recording the other side of a remote call needs Chrome or Edge on a computer. You can also upload the call&apos;s recording afterwards.
+              </p>
+            )}
+          </div>
           <button
             onClick={startRecording}
             aria-label="Start recording"
@@ -1139,6 +1246,15 @@ export function MeetingRecorder({
               ? 'Language will be auto-detected. Select a specific language for better accuracy.'
               : `Recording will be transcribed in ${LANGUAGE_OPTIONS.find((l) => l.code === selectedLanguage)?.label}`}
           </p>
+          <AddRecordingActions
+            meetingId={meetingId}
+            language={selectedLanguage}
+            onStarted={(status) => {
+              setDidStartUpload(true)
+              setCurrentError(null)
+              setCurrentStatus(status)
+            }}
+          />
         </div>
       )}
     </div>
