@@ -49,6 +49,8 @@ model User {
   department                   Department?           @relation(fields: [departmentId], references: [id])
   reportsTo                    User?                 @relation("ReportingHierarchy", fields: [reportsToId], references: [id])
   directReports                User[]                @relation("ReportingHierarchy")
+  mcpAuthCodes                 McpAuthCode[]
+  mcpTokens                    McpToken[]
 
   @@index([reportsToId])
   @@index([departmentId])
@@ -541,4 +543,55 @@ enum BackupStatus {
   IN_PROGRESS
   COMPLETED
   FAILED
+}
+
+// ── Claude connector (MCP over OAuth 2.1; lib/mcp-oauth.ts, app/api/mcp) ──
+
+/// An MCP client registered through OAuth dynamic client registration (e.g. Claude). Public client: PKCE, no secret.
+model McpClient {
+  id           String        @id @default(uuid())
+  clientId     String        @unique
+  name         String
+  redirectUris String[]
+  createdAt    DateTime      @default(now())
+  codes        McpAuthCode[]
+  tokens       McpToken[]
+}
+
+/// One-time authorization code (stored hashed, 5-minute life, PKCE S256)
+model McpAuthCode {
+  id            String    @id @default(uuid())
+  codeHash      String    @unique
+  clientId      String
+  userId        String
+  redirectUri   String
+  codeChallenge String
+  scope         String
+  expiresAt     DateTime
+  usedAt        DateTime?
+  createdAt     DateTime  @default(now())
+  client        McpClient @relation(fields: [clientId], references: [clientId], onDelete: Cascade)
+  user          User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([expiresAt])
+}
+
+/// Access + refresh token pair (both stored hashed). Refresh rotates; revokedAt ends the connection.
+model McpToken {
+  id               String    @id @default(uuid())
+  accessHash       String    @unique
+  refreshHash      String    @unique
+  clientId         String
+  userId           String
+  scope            String
+  accessExpiresAt  DateTime
+  refreshExpiresAt DateTime
+  revokedAt        DateTime?
+  lastUsedAt       DateTime?
+  createdAt        DateTime  @default(now())
+  client           McpClient @relation(fields: [clientId], references: [clientId], onDelete: Cascade)
+  user             User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([refreshExpiresAt])
 }

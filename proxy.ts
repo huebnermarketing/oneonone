@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from 'next/server'
 
-const PUBLIC_ROUTES = ['/auth', '/api/auth', '/api/health', '/api/cron']
+// /api/mcp and /api/oauth authenticate with OAuth bearer tokens / PKCE, not the session cookie
+const PUBLIC_ROUTES = ['/auth', '/api/auth', '/api/health', '/api/cron', '/api/mcp', '/api/oauth', '/.well-known']
 
 const PROTECTED_PREFIXES = [
   '/dashboard',

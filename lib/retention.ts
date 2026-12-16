@@ -27,6 +27,9 @@ export function retentionCutoffs(now = new Date()) {
     finishedRecordingJobs: ago(RETENTION_DAYS.finishedRecordingJobs),
     /** NextAuth never removes expired sessions itself */
     expiredSessions: ago(1),
+    /** Claude connector: used/expired codes, tokens past their refresh life or revoked a while ago */
+    mcpGrants: ago(1),
+    revokedMcpTokens: ago(30),
   }
 }
 
@@ -35,16 +38,25 @@ export interface RetentionResult {
   auditLogs: number
   recordingJobs: number
   sessions: number
+  mcpGrants: number
 }
 
 export async function runRetention(now = new Date()): Promise<RetentionResult> {
   const c = retentionCutoffs(now)
-  const [read, unread, audit, jobs, sessions] = await Promise.all([
+  const [read, unread, audit, jobs, sessions, codes, tokens] = await Promise.all([
     prisma.notification.deleteMany({ where: { isRead: true, createdAt: { lt: c.readNotifications } } }),
     prisma.notification.deleteMany({ where: { isRead: false, createdAt: { lt: c.unreadNotifications } } }),
     prisma.auditLog.deleteMany({ where: { createdAt: { lt: c.auditLogs } } }),
     prisma.recordingJob.deleteMany({ where: { status: { in: ['DONE', 'FAILED'] }, createdAt: { lt: c.finishedRecordingJobs } } }),
     prisma.session.deleteMany({ where: { expires: { lt: c.expiredSessions } } }),
+    prisma.mcpAuthCode.deleteMany({ where: { expiresAt: { lt: c.mcpGrants } } }),
+    prisma.mcpToken.deleteMany({ where: { OR: [{ refreshExpiresAt: { lt: c.mcpGrants } }, { revokedAt: { lt: c.revokedMcpTokens } }] } }),
   ])
-  return { notifications: read.count + unread.count, auditLogs: audit.count, recordingJobs: jobs.count, sessions: sessions.count }
+  return {
+    notifications: read.count + unread.count,
+    auditLogs: audit.count,
+    recordingJobs: jobs.count,
+    sessions: sessions.count,
+    mcpGrants: codes.count + tokens.count,
+  }
 }

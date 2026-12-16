@@ -21,6 +21,9 @@ const MODELS = [
   'backupHistory',
   'recordingJob',
   'meetingFormRevision',
+  'mcpClient',
+  'mcpAuthCode',
+  'mcpToken',
 ] as const
 
 const METHODS = [
